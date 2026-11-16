@@ -12,6 +12,7 @@ SPA dashboard map search: live search box overlays the map; typing filters marke
 
 SPA access history: `/settings/access` lists axes login history in two tabs — **Log** (successful logins) and **Failure** (failed attempts) — served by one org-scoped `GET /api/app/access-logs/`.
 SPA member CRUD: `/members` gains add/edit/delete — add adopts a member the ZeroTier controller already knows, every write goes through `Members.save()`/`delete()`, and access is gated by the same rules as the Wagtail admin.
+SPA member edit modal: the `Address` input geocodes on blur through an authenticated server proxy and draws a read-only pin; the save path is unchanged — the server still resolves `address` before the write (V50).
 
 ## §C Constraints
 
@@ -69,6 +70,13 @@ SPA member CRUD: `/members` gains add/edit/delete — add adopts a member the Ze
 - Hiding a control is never the enforcement. Every write view re-checks on the server; UI gating exists only to avoid dead buttons.
 - AGENTS.md rule "NEVER call `Members.save()` from these views" applies to the read endpoints it was written for. A write endpoint's job is exactly that call; the invariant it protects is that GETs stay free of controller side effects.
 - Out-of-scope target → **404, not 403**: `member_qs` first, then permission check, so a foreign member is indistinguishable from a missing one (V3).
+- Modal blur geocode is **preview only** — the client never sends lat/lng to the server; V50 write-or-reject is untouched. The pin is read-only, never draggable: a dragged coord cannot be re-derived from the address string, so accepting one would reopen the trust boundary V50 closed.
+- Preview endpoint `GET /api/app/geocode/?address=` (`app/views.py`): `@login_required` + `@never_cache`, org-neutral read, reuses `_geocode_address()`, returns `JsonResponse` (FBC, not DRF). No rate-limit — mirrors the `GET /api/app/ip-loc/` precedent (grill decision).
+- Key `GOOGLE_MAPS_GEOCODE_API_KEY` is provisioned and verified live from the dev box **and** from server5 egress; set in repo `.env` and in swarm env on `backone-nexus`, `backone-nexus-crond`, `backone-nexus-sync-member-peers` (same-env rule — the three share the backend image). `GOOGLE_MAPS_V3_APIKEY` stays referer-restricted and is never a server-side fallback (V50).
+- Blur failure (bad address, `ZERO_RESULTS`, timeout) → "Address not found" hint, no pin, **Save stays enabled** — the server 400 on `address` is the single authoritative rejection. Modal open seeds the map from the existing `location`; a successful blur replaces it; post-save re-seeds from the PATCH response.
+- Out of scope: Places autocomplete-as-you-type (new billing API), bulk backfill of existing members, changes to the read-only member page, proxy rate-limiting.
+- Stale-response race (10 s geocode timeout vs. continued typing or modal close) → request-token guard, drop out-of-order answers.
+- ? Geocoding quota unmonitored — accepted, no limiter by decision.
 
 ## §I Interact
 
@@ -99,6 +107,7 @@ SPA member writes — FBC `JsonResponse`, `@login_required` + `@never_cache`, ad
 - `GET|PATCH|DELETE /api/app/members/<member_id>/` — single member read (the edit form loads current values, never trusts the list row); `DELETE` accepts `?force=true` per §C.
 - `GET /api/app/networks/<network_id>/controller-members/` — picker proxy over `Zerotier.list_members()`; returns controller members with no `Members` row for that network, each with its controller `authorized`/`ipAssignments` so the form can prefill. Read-only: creates and reconciles nothing (V39). A controller failure is 502, never an empty list (V44).
 - `GET /api/app/me/` — adds the `permissions` block consumed by the SPA.
+- `GET /api/app/geocode/?address=` — blur preview for the member edit modal's `Address` field; org-neutral read wrapping `_geocode_address()`, returns `{"lat", "lng"}` (V52) or `{"error"}`; `@login_required` + `@never_cache`, no rate-limit (§C).
 SPA UI: "Add" on `frontend/pages/members/index.vue`; edit/delete on `frontend/pages/members/[memberId].vue`.
 
 ## §R Research
@@ -151,6 +160,9 @@ No research skill run — section omitted (right-size).
 - V47. No invariant or UI label claims a field reaches the controller that ZeroTier does not carry: `name`, `member_code`, `description`, `tags` are DB-only; only `ipaddress`, `is_authorized`, `is_bridge`, `is_no_auto_ip` round-trip (`controllers/backend.py:91`, live member object has no `name` key).
 - V48. A write to a row whose controller member has vanished re-creates it on the controller: `Members.save()` → `set_member()` is a `POST` the controller accepts for any ID, so `PATCH` is not blocked by a degraded row. Views must not claim PATCH is controller-safe for a stranded row; the accepted behavior is recreate-and-record, never a silent 200 on a DB-only change.
 - V49. Member presence has exactly one definition: live peer data resolved by `member_id` (Redis db1 first, `MemberPeers` row second) with at least one `paths` entry. `is_online()`, `member_status()`, and `list_ip_peers()` all read it through `_member_peers_dict()`, so the two admin columns can never disagree and the `Members.peers` FK value never gates presence (V23/V24 constrain the FK and the raise-free fallback; this pins the shared resolver). `MemberPeers` rows are keyed by `(member_id, network)` — a bare `get(member_id=...)` can attach another member's row. Sync workers re-link `Members.peers` to the member's own row. (fixes B7)
+- V50. Member `address` is geocoded server-side in the write view, never in the client: `PATCH`/`POST` with `address` resolves it to `Members.location` (`srid;POINT(lng lat)`, the one format `_parse_lat_lng` reads) *before* `Members.save()`, so a failed resolve writes nothing (write-or-reject, no silent fallback to `GEO_WIDGET_DEFAULT_LOCATION`). Geocoding needs its own IP-restricted key `GOOGLE_MAPS_GEOCODE_API_KEY`; the referer-restricted `GOOGLE_MAPS_V3_APIKEY` answers server calls `REQUEST_DENIED` (live probe), so it is never a fallback. Writes are gated on `Features.geolocation`; a blank `address` clears both `address` and `location` without calling the geocoder. `address`/`location` stay DB-only (V47).
+- V51. `MapPanel` `single` mode must re-center the map and move its marker when `lat`/`lng` props change, not only at mount: `loadMap()` reads props once and the preview panel mounts on the first geocode (`v-if="preview.lat != null"`), so a later successful blur without a watcher leaves the stale pin — contradicting §C "a successful blur replaces it".
+- V52. `GET /api/app/geocode/?address=` returns `{"lat": float, "lng": float}` on success or `{"error": str}` (400) on failure — never the stored `label;POINT(lng lat)` string. The SPA never parses `POINT(...)`; mirrors the `ip_loc` precedent (`app/views.py:472-483`).
 
 ## §T Tasks
 
@@ -183,6 +195,10 @@ No research skill run — section omitted (right-size).
 | T25 | . | Tests in `app/tests.py`: RBAC matrix (superuser denied add/edit, perms denied, foreign org 404, quota hit), adopt happy path + controller-absent 400 + unreachable 502, adopt does not flip a controller `authorized: false`, picker failure is not a member list, PATCH pushes to controller via mock, DELETE 409 then force, controller failure leaves row intact; set a current user via `crum.set_current_user(user)` (top-level symbol, not `crum.middleware.*`) | V32, V33, V34, V36, V38, V41, V43, V44, V46 |
 | T26 | . | Live verify on the nexus stack against a real controller: adopt an unauthorized node and confirm it stays unauthorized until explicitly authorized; edit IP + `is_bridge`/`is_no_auto_ip` and confirm the controller reflects them; delete and confirm the controller member is gone; confirm the picker never creates rows and returns 502 on a dead controller | V41, V42, V43, V44 |
 | T27 | x | Unify member presence on one resolver; key `MemberPeers` by `(member_id, network)`; re-link FK in `Members.save()` and both peer sync workers; add `MembersPeerStatusTests` | V49, B7 |
+| T28 | x | `GET /api/app/geocode/?address=` in `app/views.py` + `app/urls.py`: `@login_required` + `@never_cache`, wraps `_geocode_address()`, returns `{"lat", "lng"}` floats (V52) or `{"error"}`; org-neutral read, no rate-limit | V50, V52 |
+| T29 | x | `MapPanel` `single`: watch `lat`/`lng` prop change — re-center map, move the existing marker (today mount-only) | V51 |
+| T30 | x | Address blur in `frontend/pages/members/[memberId].vue`: request-token guard drops out-of-order answers, success sets `preview`, failure clears it + "Address not found" hint, Save stays enabled; client never sends lat/lng | V50, V51 |
+| T31 | x | Tests in `app/tests.py`: preview endpoint returns `{lat, lng}` numbers never `POINT(...)` string, bad address → 400 `{"error"}`, unauthenticated → redirect; live-verify pin replaces on second blur | V50, V51, V52 |
 
 ## §B Bugs
 
@@ -195,3 +211,4 @@ No research skill run — section omitted (right-size).
 | B5 | 2026-11-10 | `MapPanel.vue:130` `if (!m.lat \|\| !m.lng) continue` treats coord `0` as missing — a member on the equator or prime meridian is silently unplotted | V20: null check |
 | B6 | 2026-11-11 | `Members.save()` wrote the `MemberPeers` row but never set `self.peers`, so every member created through the admin kept `peers_id = NULL`; `sync_member_peers` also snapshotted `Members.objects.filter(is_authorized=True)` before its `while True`, so members created after daemon start never got a Redis peer key. Both paths empty → `is_online()` read OFFLINE for a node with a live ZeroTier path | V23, V25: link FK in `save()`, re-query per loop, guard per-member, make `is_online()` total; backfilled the one stranded row via `queryset.update()` (bypasses `Members.save()`) |
 | B7 | 2026-11-16 | `is_online()` read Redis but `member_status()` read only `Members.peers`; the FK could point at another member's row (`MemberPeers.objects.get(member_id=...)` unscoped by network) and `Members.save()` never re-linked it — member `e3071f023f` showed ONLINE + OFFLINE simultaneously (3 cross-linked, 1 null, 42 stale rows on vn) | V49: single resolver `_member_peers_dict()`, sync workers key by `(member_id, network)` and re-link the FK |
+| B8 | 2026-11-16 | Dev-only nitro `djangoProxy` (`frontend/nuxt.config.ts`) built its target from `pathname` with `ignorePath: true`, dropping `?query` — `/api/app/geocode/?address=` and `/api/app/ip-loc/?ip=` reached Django paramless and answered 400 through `:3000` (prod nginx forwards the full URI, so only dev was affected) | Forward `url.search` with the path in `djangoProxy` |
