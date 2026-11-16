@@ -329,6 +329,16 @@
             <UFormField label="Description" name="description">
               <UTextarea v-model="form.description" />
             </UFormField>
+            <UFormField label="Address" name="address">
+              <UInput v-model="form.address" placeholder="Resolved to a map point on save" @blur="resolveAddress" />
+            </UFormField>
+            <div
+              v-if="preview.lat != null && preview.lng != null"
+              class="mt-2 overflow-hidden rounded-lg border border-default"
+            >
+              <MapPanel :lat="preview.lat" :lng="preview.lng" height="h-44" :zoom="15" single />
+            </div>
+            <p v-if="geocodeHint" class="mt-1 text-xs text-red-600">{{ geocodeHint }}</p>
             <div class="mt-2 grid gap-2">
               <UCheckbox v-model="form.is_authorized" label="Authorized" />
               <UCheckbox v-model="form.is_bridge" label="Bridge mode" />
@@ -379,14 +389,40 @@ const form = reactive({
   description: "",
   ipaddress: "",
   tags: "",
+  address: "",
   is_authorized: false,
   is_bridge: false,
   is_no_auto_ip: false,
 });
+// Resolved point for the read-only preview; never sent back to the server.
+const geocodeHint = ref("");
+/** Blur preview only (V50): the server still resolves `address` on save.
+ *  Token drops out-of-order answers when the user blurs again mid-flight. */
+let geocodeToken = 0;
+async function resolveAddress() {
+  const address = form.address.trim();
+  const token = ++geocodeToken;
+  geocodeHint.value = "";
+  if (!address) {
+    preview.value = { lat: null, lng: null };
+    return;
+  }
+  try {
+    const loc = await geocodeAddress(address);
+    if (token !== geocodeToken) return;
+    preview.value = { lat: loc.lat, lng: loc.lng };
+  } catch (e: any) {
+    if (token !== geocodeToken) return;
+    preview.value = { lat: null, lng: null };
+    geocodeHint.value = ruleMessage(e?.data || e) || "Address not found";
+  }
+}
+const preview = ref<{ lat: number | null; lng: number | null }>({ lat: null, lng: null });
 
 async function openEdit() {
   if (!data.value) return;
   error.value = "";
+  geocodeHint.value = "";
   // The list/telemetry payload is informational; the edit form loads the row
   // itself so a stale page can never PATCH over a newer value (§C).
   const row = await fetchMemberDetail(data.value.member.member_id);
@@ -398,6 +434,8 @@ async function openEdit() {
   form.is_authorized = !!row.is_authorized;
   form.is_bridge = row.is_bridge;
   form.is_no_auto_ip = row.is_no_auto_ip;
+  form.address = row.address || "";
+  preview.value = { lat: row.lat, lng: row.lng };
   modalOpen.value = true;
 }
 
@@ -408,7 +446,9 @@ function ruleMessage(data: any): string {
   }
   if (rule && rule !== "perm_missing") return `Denied: ${rule}`;
   if (typeof data?.error === "string") return data.error;
-  if (data?.error) return JSON.stringify(data.error);
+  if (data?.error && typeof data.error === "object") {
+    return Object.values(data.error).flat().join(" ") || "Request failed";
+  }
   return "Request failed";
 }
 
@@ -427,6 +467,10 @@ async function submit() {
     data.value.member.is_authorized = row.is_authorized;
     data.value.member.is_bridge = row.is_bridge;
     data.value.member.is_no_auto_ip = row.is_no_auto_ip;
+    data.value.member.address = row.address;
+    data.value.member.lat = row.lat;
+    data.value.member.lng = row.lng;
+    preview.value = { lat: row.lat, lng: row.lng };
   } catch (e: any) {
     error.value = ruleMessage(e?.data || e);
   } finally {

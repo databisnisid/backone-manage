@@ -394,6 +394,9 @@ export interface MemberWritable {
   is_authorized: number;
   is_bridge: boolean;
   is_no_auto_ip: boolean;
+  address: string | null;
+  lat: number | null;
+  lng: number | null;
 }
 
 /** Controller member with no local row yet — the adopt picker's options. */

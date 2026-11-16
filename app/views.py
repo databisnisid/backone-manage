@@ -1,6 +1,9 @@
 import hashlib
 import json
 import logging
+import urllib.error
+import urllib.parse
+import urllib.request
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
@@ -475,6 +478,22 @@ def ip_loc(request):
     if loc:
         return JsonResponse({"lat": loc[0], "lng": loc[1]})
     return JsonResponse({"lat": None, "lng": None})
+
+@login_required
+@never_cache
+def geocode(request):
+    """Address -> {"lat", "lng"} for the edit modal's read-only pin (V52).
+
+    Preview only: the write view still geocodes `address` itself (V50).
+    """
+    address = request.GET.get("address", "").strip()
+    if not address:
+        return JsonResponse({"error": "address parameter required"}, status=400)
+    location, err = _geocode_address(address)
+    if err:
+        return JsonResponse({"error": err}, status=400)
+    lat, lng = _parse_lat_lng(location)
+    return JsonResponse({"lat": lat, "lng": lng})
 
 @login_required
 @never_cache
@@ -1628,6 +1647,7 @@ MEMBER_EDITABLE = (
     "is_authorized",
     "is_bridge",
     "is_no_auto_ip",
+    "address",
 )
 MEMBER_IMMUTABLE = ("network_id", "member_id")
 
@@ -1644,6 +1664,9 @@ def _controller_unreachable():
 
 
 def _member_payload(member):
+    # `_parse_lat_lng` is the only reader of the Wagtail `name;POINT(lng lat)`
+    # string, so clients get numbers instead of re-learning that format.
+    lat, lng = _parse_lat_lng(member.location) if member.location else (None, None)
     return {
         "id": member.id,
         "member_id": member.member_id,
@@ -1656,6 +1679,9 @@ def _member_payload(member):
         "is_authorized": 1 if member.is_authorized else 0,
         "is_bridge": member.is_bridge,
         "is_no_auto_ip": member.is_no_auto_ip,
+        "address": member.address,
+        "lat": lat,
+        "lng": lng,
     }
 
 
@@ -1677,6 +1703,80 @@ def _json_body(request):
     except (json.JSONDecodeError, ValueError):
         return None
     return body if isinstance(body, dict) else None
+
+
+def _geocode_address(address):
+    """Address -> Wagtail `name;POINT(lng lat)`, or `(None, error)`.
+
+    Server-side only: `GOOGLE_MAPS_V3_APIKEY` is referrer-restricted and
+    answers server calls with REQUEST_DENIED, so this needs its own
+    IP-restricted key.
+    """
+    key = settings.GOOGLE_MAPS_GEOCODE_API_KEY
+    if not key:
+        return None, "geocoder not configured (set GOOGLE_MAPS_GEOCODE_API_KEY)"
+    url = "https://maps.googleapis.com/maps/api/geocode/json?address=%s&key=%s" % (
+        urllib.parse.quote(address),
+        urllib.parse.quote(key),
+    )
+    try:
+        with urllib.request.urlopen(url, timeout=10) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        return None, "geocoder unreachable: %s" % exc
+
+    results = data.get("results") or []
+    if data.get("status") != "OK" or not results:
+        return None, "address not found (%s)" % (
+            data.get("error_message") or data.get("status")
+        )
+    loc = results[0].get("geometry", {}).get("location", {})
+    if "lat" not in loc or "lng" not in loc:
+        return None, "address not found"
+    point = "POINT(%s %s)" % (loc["lng"], loc["lat"])
+    # Every reader splits the stored string on ";" and " ", so the label must
+    # carry neither, and it must leave room for the point within max_length.
+    label = str(results[0].get("formatted_address") or address)
+    label = label.replace(";", ",").strip()[: 250 - len(point) - 1].strip()
+    return "%s;%s" % (label, point), None
+
+
+def _apply_address(user, member, body):
+    """Gate + geocode `body["address"]` before the row is written.
+
+    Write-or-reject: an address that does not resolve never reaches the row,
+    and an org without the GeoLocation feature never reaches the geocoder.
+    Normalizes `body["address"]` so the MEMBER_EDITABLE loop below writes the
+    same value that was geocoded. Returns an error `JsonResponse` or `None`.
+    """
+    if "address" not in body:
+        return None
+    address = (body.get("address") or "").strip()
+    if not address:
+        body["address"] = None
+        member.location = None
+        return None
+
+    features = getattr(getattr(user, "organization", None), "features", None)
+    if features is None or not features.geolocation:
+        return JsonResponse(
+            {
+                "error": {
+                    "address": [
+                        "GeoLocation feature is not enabled for this organization."
+                    ]
+                }
+            },
+            status=403,
+        )
+
+    location, err = _geocode_address(address)
+    if err:
+        return JsonResponse({"error": {"address": [err]}}, status=400)
+
+    body["address"] = address
+    member.location = location
+    return None
 
 
 def _member_from_controller(network, member_id, body):
@@ -1743,6 +1843,10 @@ def _member_create(request):
     if err:
         return err
 
+    denial = _apply_address(request.user, member, body)
+    if denial:
+        return denial
+
     for field in MEMBER_EDITABLE:
         if field in body:
             member.__setattr__(field, body[field])
@@ -1791,6 +1895,10 @@ def member_detail(request, member_id):
                 {"error": {f: ["Cannot be changed after creation."] for f in immutable}},
                 status=400,
             )
+
+        denial = _apply_address(request.user, member, body)
+        if denial:
+            return denial
 
         for field in MEMBER_EDITABLE:
             if field in body:

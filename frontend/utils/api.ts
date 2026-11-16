@@ -312,6 +312,7 @@ export interface MemberCreateBody {
   is_authorized?: boolean;
   is_bridge?: boolean;
   is_no_auto_ip?: boolean;
+  address?: string | null;
 }
 
 export function createMember(body: MemberCreateBody): Promise<MemberWritable> {
@@ -335,5 +336,12 @@ export function deleteMember(memberId: string, force = false): Promise<{ ok: boo
   return api<{ ok: boolean }>(
     `/api/app/members/${encodeURIComponent(memberId)}/${force ? "?force=true" : ""}`,
     { method: "DELETE" },
+  );
+}
+
+/** Blur preview for the edit modal's Address field (V52: {lat, lng}, never POINT(...)). */
+export function geocodeAddress(address: string): Promise<{ lat: number; lng: number }> {
+  return api<{ lat: number; lng: number }>(
+    `/api/app/geocode/?address=${encodeURIComponent(address)}`,
   );
 }

@@ -16,6 +16,7 @@ urlpatterns = [
     path("networks/<str:network_id>/routes/", views.network_routes_list_create, name="app_network_routes"),
     path("networks/<str:network_id>/routes/<path:ip_network>/", views.network_route_detail, name="app_network_route_detail"),
     path("ip-loc/", views.ip_loc, name="app_ip_loc"),
+    path("geocode/", views.geocode, name="app_geocode"),
     path("summary/", views.summary, name="app_summary"),
     path("networks/<str:network_id>/rules/", views.network_rules, name="app_network_rules"),
     path("member-peers/<str:member_id>/", views.member_peers, name="app_member_peers"),

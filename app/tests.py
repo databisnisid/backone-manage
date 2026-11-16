@@ -2,7 +2,7 @@ import json
 from unittest import mock
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from accounts.models import Features, Organizations
@@ -632,3 +632,112 @@ class MemberWriteApiTests(TestCase):
         self.assertTrue(perms["members_add"])
         self.assertTrue(perms["members_change"])
         self.assertTrue(perms["members_delete"])
+
+    # -- Address geocoding (SPEC V48) --
+
+    def _patch_address(self, member, address, geocode=None, geolocation=True):
+        """PATCH `{"address": ...}` with the geocoder stubbed out."""
+        self.features.geolocation = geolocation
+        self.features.save()
+        self.client.force_login(self.writer)
+        with mock.patch("members.models.Zerotier") as zt_cls, mock.patch(
+            "app.views._geocode_address",
+            side_effect=geocode or (lambda a: ("Point;POINT(1 2)", None)),
+        ) as geo:
+            zt_cls.return_value.set_member.return_value = FAKE_MEMBER
+            zt_cls.return_value.get_member_peers.return_value = FAKE_PEERS
+            r = self.client.patch(
+                reverse("app_member_detail", args=[member.member_id]),
+                json.dumps({"address": address}),
+                content_type="application/json",
+            )
+        return r, geo
+
+    def test_patch_address_geocodes_before_write(self):
+        m = self._member()
+        r, geo = self._patch_address(
+            m, "Jl. Sudirman", lambda a: ("Sudirman;POINT(106.82 -6.22)", None)
+        )
+        self.assertEqual(r.status_code, 200)
+        geo.assert_called_once_with("Jl. Sudirman")
+        m.refresh_from_db()
+        self.assertEqual(m.address, "Jl. Sudirman")
+        self.assertEqual(m.location, "Sudirman;POINT(106.82 -6.22)")
+        self.assertEqual(r.json()["lat"], -6.22)
+        self.assertEqual(r.json()["lng"], 106.82)
+
+    def test_patch_address_write_or_reject(self):
+        """A geocode failure leaves the stored address and point untouched."""
+        m = self._member()
+        Members.objects.filter(pk=m.pk).update(
+            address="Old", location="Old;POINT(1.0 2.0)"
+        )
+        r, _geo = self._patch_address(
+            m, "Nowhere", lambda a: (None, "address not found (ZERO_RESULTS)")
+        )
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(
+            r.json()["error"]["address"], ["address not found (ZERO_RESULTS)"]
+        )
+        m.refresh_from_db()
+        self.assertEqual(m.address, "Old")
+        self.assertEqual(m.location, "Old;POINT(1.0 2.0)")
+
+    def test_patch_address_denied_without_geolocation_feature(self):
+        m = self._member()
+        r, geo = self._patch_address(m, "Anywhere", geolocation=False)
+        self.assertEqual(r.status_code, 403)
+        self.assertEqual(geo.call_count, 0)
+        m.refresh_from_db()
+        self.assertIsNone(m.address)
+
+    def test_patch_blank_address_clears_location(self):
+        m = self._member()
+        Members.objects.filter(pk=m.pk).update(
+            address="Old", location="Old;POINT(1.0 2.0)"
+        )
+        r, geo = self._patch_address(m, "   ")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(geo.call_count, 0)
+        m.refresh_from_db()
+        self.assertIsNone(m.address)
+        self.assertIsNone(m.location)
+
+    def test_geocode_without_key_is_rejected(self):
+        from app.views import _geocode_address
+
+        with override_settings(GOOGLE_MAPS_GEOCODE_API_KEY=""):
+            location, err = _geocode_address("Anywhere")
+        self.assertIsNone(location)
+        self.assertIn("geocoder not configured", err)
+
+    def test_geocode_preview_returns_numbers(self):
+        """V52: the preview endpoint answers with floats, never a POINT string."""
+        self.client.force_login(self.writer)
+        with mock.patch(
+            "app.views._geocode_address",
+            return_value=("Monas;POINT(106.82 -6.22)", None),
+        ):
+            r = self.client.get(reverse("app_geocode"), {"address": "Monas"})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json(), {"lat": -6.22, "lng": 106.82})
+
+    def test_geocode_preview_rejects_unknown_address(self):
+        self.client.force_login(self.writer)
+        with mock.patch(
+            "app.views._geocode_address",
+            return_value=(None, "address not found (ZERO_RESULTS)"),
+        ):
+            r = self.client.get(reverse("app_geocode"), {"address": "Nowhere"})
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(r.json()["error"], "address not found (ZERO_RESULTS)")
+
+    def test_geocode_preview_requires_login(self):
+        r = self.client.get(reverse("app_geocode"), {"address": "Monas"})
+        self.assertEqual(r.status_code, 302)
+
+    def test_geocode_preview_requires_address(self):
+        self.client.force_login(self.writer)
+        r = self.client.get(reverse("app_geocode"))
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("address", r.json()["error"])

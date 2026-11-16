@@ -409,6 +409,18 @@ async function loadMap() {
   ready.value = true;
 }
 
+/* V51: the preview panel mounts on the first geocode and stays mounted while
+ *  `preview` changes, so a later successful blur must move the pin. */
+watch(
+  () => [props.lat, props.lng],
+  () => {
+    if (!props.single || !map || props.lat == null || props.lng == null) return;
+    const loc = { lat: props.lat, lng: props.lng };
+    map.setCenter(loc);
+    markers[0]?.setPosition(loc);
+  },
+);
+
 onMounted(async () => {
   const loggedIn = await requireAuth();
   if (!loggedIn) return;

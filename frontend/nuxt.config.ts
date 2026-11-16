@@ -5,7 +5,9 @@ import { createProxyServer } from "http-proxy";
 const DJANGO = "http://127.0.0.1:8008";
 
 function djangoProxy(event: any) {
-  const target = DJANGO + getRequestURL(event).pathname;
+  const url = getRequestURL(event);
+  // pathname alone drops `?query` — /api/app/geocode/ and /ip-loc/ would 400.
+  const target = DJANGO + url.pathname + url.search;
   return new Promise<void>((resolve, reject) => {
     const proxy = createProxyServer({
       target,
