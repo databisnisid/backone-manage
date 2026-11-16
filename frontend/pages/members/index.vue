@@ -33,7 +33,6 @@
                 <th class="px-4 py-3 font-medium">Member ID</th>
                 <th class="px-4 py-3 font-medium">IP</th>
                 <th class="px-4 py-3 font-medium">Status</th>
-                <th class="px-4 py-3 font-medium">Problem</th>
               </tr>
             </thead>
             <tbody>
@@ -57,12 +56,6 @@
                     </template>
                     {{ m.is_online ? "online" : "offline" }}
                   </UBadge>
-                </td>
-                <td class="px-4 py-3">
-                  <UBadge v-if="m.is_problem" color="error" variant="subtle" size="sm">
-                    {{ m.problem_string }}
-                  </UBadge>
-                  <span v-else class="text-(--ui-text-dimmed)">—</span>
                 </td>
               </tr>
             </tbody>

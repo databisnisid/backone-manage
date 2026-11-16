@@ -65,3 +65,12 @@ class RememberMeLoginTest(TestCase):
             self.client.session.get("_auth_user_id"),
             str(self.user.pk),
         )
+
+
+class AccountsLoginTest(TestCase):
+    """/accounts/login/ must render — mailauth's registration/login.html was missing."""
+
+    def test_accounts_login_renders(self):
+        response = self.client.get("/accounts/login/")
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'name="email"')
