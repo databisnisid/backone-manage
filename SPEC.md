@@ -12,7 +12,7 @@ SPA dashboard map search: live search box overlays the map; typing filters marke
 
 SPA access history: `/settings/access` lists axes login history in two tabs — **Log** (successful logins) and **Failure** (failed attempts) — served by one org-scoped `GET /api/app/access-logs/`.
 SPA member CRUD: `/members` gains add/edit/delete — add adopts a member the ZeroTier controller already knows, every write goes through `Members.save()`/`delete()`, and access is gated by the same rules as the Wagtail admin.
-SPA member edit modal: the `Address` input geocodes on blur through an authenticated server proxy and draws a read-only pin; the save path is unchanged — the server still resolves `address` before the write (V50).
+SPA member edit modal: the `Address` input geocodes on blur **or Enter** through an authenticated server proxy and draws a read-only pin; Enter previews only — focus stays in the box, nothing saves; the save path is unchanged — the server still resolves `address` before the write (V50).
 
 ## §C Constraints
 
@@ -76,6 +76,7 @@ SPA member edit modal: the `Address` input geocodes on blur through an authentic
 - Blur failure (bad address, `ZERO_RESULTS`, timeout) → "Address not found" hint, no pin, **Save stays enabled** — the server 400 on `address` is the single authoritative rejection. Modal open seeds the map from the existing `location`; a successful blur replaces it; post-save re-seeds from the PATCH response.
 - Out of scope: Places autocomplete-as-you-type (new billing API), bulk backfill of existing members, changes to the read-only member page, proxy rate-limiting.
 - Stale-response race (10 s geocode timeout vs. continued typing or modal close) → request-token guard, drop out-of-order answers.
+- Enter in the `Address` input previews exactly like blur: one guarded handler (`addressEnter(e)`): bail on `e.isComposing || e.keyCode === 229`, else `e.preventDefault()` + `resolveAddress()` — one code path with blur, token guard intact. Focus stays in the box; nothing saves. `preventDefault()` is the fix for the reported bug — Enter was reaching implicit form submission and focus jumped to Save. The bare `@keydown.enter.prevent` chain is **not** the shipped shape: Vue's `withKeys` (`node_modules/@vue/runtime-dom/dist/runtime-dom.cjs.js:1853`) has no composing guard, so it cancels IME candidate-confirming Enter (V54). Empty address + Enter clears the preview with no request. Out of scope: Enter in other inputs, save-on-enter, mobile keyboard action.
 - ? Geocoding quota unmonitored — accepted, no limiter by decision.
 
 ## §I Interact
@@ -163,6 +164,8 @@ No research skill run — section omitted (right-size).
 - V50. Member `address` is geocoded server-side in the write view, never in the client: `PATCH`/`POST` with `address` resolves it to `Members.location` (`srid;POINT(lng lat)`, the one format `_parse_lat_lng` reads) *before* `Members.save()`, so a failed resolve writes nothing (write-or-reject, no silent fallback to `GEO_WIDGET_DEFAULT_LOCATION`). Geocoding needs its own IP-restricted key `GOOGLE_MAPS_GEOCODE_API_KEY`; the referer-restricted `GOOGLE_MAPS_V3_APIKEY` answers server calls `REQUEST_DENIED` (live probe), so it is never a fallback. Writes are gated on `Features.geolocation`; a blank `address` clears both `address` and `location` without calling the geocoder. `address`/`location` stay DB-only (V47).
 - V51. `MapPanel` `single` mode must re-center the map and move its marker when `lat`/`lng` props change, not only at mount: `loadMap()` reads props once and the preview panel mounts on the first geocode (`v-if="preview.lat != null"`), so a later successful blur without a watcher leaves the stale pin — contradicting §C "a successful blur replaces it".
 - V52. `GET /api/app/geocode/?address=` returns `{"lat": float, "lng": float}` on success or `{"error": str}` (400) on failure — never the stored `label;POINT(lng lat)` string. The SPA never parses `POINT(...)`; mirrors the `ip_loc` precedent (`app/views.py:472-483`).
+- V53. Enter in the member-edit `Address` input resolves the preview through the same `resolveAddress()` as blur and never writes: a guarded handler cancels the implicit form submission (`UForm` renders `<form @submit.prevent>`, `@nuxt/ui/.../Form.vue:299`; default button submits it, `[memberId].vue:353`), the request-token guard drops out-of-order answers on rapid Enter, and empty input clears the preview without a request. Save stays the only write trigger (V50).
+- V54. Enter during IME composition in the member-edit `Address` input neither cancels the composition nor geocodes: the handler returns early on `e.isComposing || e.keyCode === 229` **before** `preventDefault()`. A bare `@keydown.enter.prevent` cannot satisfy this — Vue's `withKeys` has no composing guard (`node_modules/@vue/runtime-dom/dist/runtime-dom.cjs.js:1853-1867`); only `v-model` text guards it (`:1534`). Consequence of the check: a candidate-confirming Enter must not fire a geocode for the pre-composition `form.address`.
 
 ## §T Tasks
 
@@ -199,6 +202,7 @@ No research skill run — section omitted (right-size).
 | T29 | x | `MapPanel` `single`: watch `lat`/`lng` prop change — re-center map, move the existing marker (today mount-only) | V51 |
 | T30 | x | Address blur in `frontend/pages/members/[memberId].vue`: request-token guard drops out-of-order answers, success sets `preview`, failure clears it + "Address not found" hint, Save stays enabled; client never sends lat/lng | V50, V51 |
 | T31 | x | Tests in `app/tests.py`: preview endpoint returns `{lat, lng}` numbers never `POINT(...)` string, bad address → 400 `{"error"}`, unauthenticated → redirect; live-verify pin replaces on second blur | V50, V51, V52 |
+| T32 | x | Address UInput in `frontend/pages/members/[memberId].vue`: guarded `@keydown.enter` handler — bail on `isComposing`/229, else `preventDefault()` + `resolveAddress()`; Enter moves pin + shows hint, focus stays, no save. Verified live in `nuxt dev` (no frontend harness, §C): Enter moved the pin with focus retained and no PATCH, rapid Enter kept the latest address, empty Enter cleared the pin, keyCode-229 Enter was neither prevented nor geocoded, unknown address showed "address not found (ZERO_RESULTS)" with no pin | V50, V51, V52, V53, V54 |
 
 ## §B Bugs
 

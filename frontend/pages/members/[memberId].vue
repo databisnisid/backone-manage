@@ -330,7 +330,7 @@
               <UTextarea v-model="form.description" />
             </UFormField>
             <UFormField label="Address" name="address">
-              <UInput v-model="form.address" placeholder="Resolved to a map point on save" @blur="resolveAddress" />
+              <UInput v-model="form.address" placeholder="Resolved to a map point on save" @blur="resolveAddress" @keydown.enter="addressEnter" />
             </UFormField>
             <div
               v-if="preview.lat != null && preview.lng != null"
@@ -416,6 +416,15 @@ async function resolveAddress() {
     preview.value = { lat: null, lng: null };
     geocodeHint.value = ruleMessage(e?.data || e) || "Address not found";
   }
+}
+
+/** Enter previews like blur (V53) without submitting the form. Bail on IME
+ *  composition first (V54): cancelling the candidate-confirming Enter breaks
+ *  typing, and `form.address` still holds the pre-composition text. */
+function addressEnter(e: KeyboardEvent) {
+  if (e.isComposing || e.keyCode === 229) return;
+  e.preventDefault();
+  resolveAddress();
 }
 const preview = ref<{ lat: number | null; lng: number | null }>({ lat: null, lng: null });
 
