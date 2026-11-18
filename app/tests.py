@@ -1,4 +1,5 @@
 import json
+import logging
 from unittest import mock
 
 from django.contrib.auth import get_user_model
@@ -496,6 +497,29 @@ class MemberWriteApiTests(TestCase):
             Members.objects.bulk_create(
                 [Members(name="Two", member_id="nodewrite1", network=self.net)]
             )
+
+    def test_member_save_log_record_formats(self):
+        """B9: `Members.save()` logged 3 args with no %s, so every write raised
+        TypeError inside the handler and mqtt_presence_redis_to_db died."""
+        records = []
+
+        class Collect(logging.Handler):
+            def emit(self, record):
+                records.append(record)
+
+        logger = logging.getLogger("members.models")
+        handler = Collect()
+        logger.addHandler(handler)
+        self.addCleanup(logger.removeHandler, handler)
+
+        with mock.patch("members.models.Zerotier") as zt_cls:
+            zt_cls.return_value.set_member.return_value = FAKE_MEMBER
+            zt_cls.return_value.get_member_peers.return_value = FAKE_PEERS
+            Members(name="Logged", member_id="nodelog1", network=self.net).save()
+
+        self.assertTrue(records, "Members.save() emitted no log record")
+        for record in records:
+            record.getMessage()  # raises TypeError on an arity mismatch
 
     def test_foreign_member_is_404_not_403(self):
         """V3: scoping wins over permission, so tenants cannot probe IDs."""

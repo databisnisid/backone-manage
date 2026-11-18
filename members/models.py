@@ -335,7 +335,7 @@ class Members(models.Model):
             data["ipAssignments"] = ip_address_lists
 
         # Apply Configuration to controller
-        logger.info("Member", self.member_id, data)
+        logger.info(f"Member {self.member_id} -> {data}")
         member_info = zt.set_member(self.network.network_id, self.member_id, data)
         if _zt_failed(member_info):
             raise ValidationError(_("ZeroTier: unable to update member on controller"))
