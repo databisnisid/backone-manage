@@ -51,7 +51,6 @@
                 <td class="px-4 py-3">{{ n.route_count }}</td>
                 <td class="px-4 py-3 flex gap-1">
                   <UButton
-                    v-if="auth.isSuperuser"
                     icon="i-lucide-route"
                     variant="ghost"
                     size="xs"
