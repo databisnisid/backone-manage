@@ -33,7 +33,7 @@
                 <th class="px-4 py-3 font-medium">Member ID</th>
                 <th class="px-4 py-3 font-medium">IP</th>
                 <th class="px-4 py-3 font-medium">Status</th>
-                <th class="w-px whitespace-nowrap px-4 py-3 text-right font-medium">Actions</th>
+                <th class="w-px whitespace-nowrap px-4 py-3 text-center font-medium">Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -59,7 +59,7 @@
                   </UBadge>
                 </td>
                 <td class="w-px whitespace-nowrap px-4 py-3">
-                  <div class="flex items-center justify-end gap-1">
+                  <div class="flex items-center justify-center gap-1">
                     <UTooltip v-if="m.ssh_url" text="Remote SSH">
                       <UButton
                         :to="m.ssh_url"
