@@ -60,30 +60,32 @@
                 </td>
                 <td class="px-4 py-3">
                   <div class="flex items-center gap-1">
-                    <UButton
-                      v-if="m.ssh_url"
-                      :to="m.ssh_url"
-                      target="_blank"
-                      rel="noreferrer"
-                      icon="i-lucide-terminal"
-                      size="xs"
-                      color="neutral"
-                      variant="ghost"
-                      aria-label="Remote SSH"
-                      @click.stop
-                    />
-                    <UButton
-                      v-if="m.web_url"
-                      :to="m.web_url"
-                      target="_blank"
-                      rel="noreferrer"
-                      icon="i-lucide-globe"
-                      size="xs"
-                      color="neutral"
-                      variant="ghost"
-                      aria-label="Remote web"
-                      @click.stop
-                    />
+                    <UTooltip v-if="m.ssh_url" text="Remote SSH">
+                      <UButton
+                        :to="m.ssh_url"
+                        target="_blank"
+                        rel="noreferrer"
+                        icon="i-lucide-terminal"
+                        size="sm"
+                        color="neutral"
+                        variant="outline"
+                        aria-label="Remote SSH"
+                        @click.stop
+                      />
+                    </UTooltip>
+                    <UTooltip v-if="m.web_url" text="Remote web">
+                      <UButton
+                        :to="m.web_url"
+                        target="_blank"
+                        rel="noreferrer"
+                        icon="i-lucide-globe"
+                        size="sm"
+                        color="neutral"
+                        variant="outline"
+                        aria-label="Remote web"
+                        @click.stop
+                      />
+                    </UTooltip>
                   </div>
                 </td>
               </tr>
