@@ -765,3 +765,125 @@ class MemberWriteApiTests(TestCase):
         r = self.client.get(reverse("app_geocode"))
         self.assertEqual(r.status_code, 400)
         self.assertIn("address", r.json()["error"])
+
+
+class RemoteAccessTests(TestCase):
+    """V58: SPA member list SSH/WEB parity with the admin button helper."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.feat_both = Features.objects.create(
+            name="Both", number_of_member=100, ssh=True, web=True
+        )
+        cls.feat_ssh = Features.objects.create(
+            name="SshOnly", number_of_member=100, ssh=True
+        )
+        with mock.patch.object(Controllers, "save", autospec=True):
+            cls.org = Organizations(name="RemoteOrg", features=cls.feat_both)
+            cls.org.save()
+        with mock.patch(
+            "controllers.backend.Zerotier.status", return_value=FAKE_STATUS
+        ):
+            cls.controller = Controllers(
+                name="ctl", uri="http://controller:9993", token="tok"
+            )
+            cls.controller.save()
+        cls.admin = User.objects.create_superuser(
+            username="ra-admin", email="a@t.co", password="x", organization=cls.org
+        )
+        cls.user = User.objects.create_user(
+            username="ra-user", email="u@t.co", password="x", organization=cls.org
+        )
+
+    def setUp(self):
+        self.online = mock.patch.object(
+            Members, "is_online", autospec=True, return_value=True
+        )
+        self.online.start()
+        self.addCleanup(self.online.stop)
+        with mock.patch.object(
+            Controllers, "save", autospec=True
+        ), mock.patch("networks.models.Zerotier") as zt_cls, mock.patch(
+            "members.models.Zerotier"
+        ) as zt_member:
+            zt_cls.return_value.list_networks.return_value = []
+            zt_cls.return_value.add_network.return_value = dict(
+                FAKE_NETWORK, nwid="nwid_r"
+            )
+            zt_cls.return_value.get_network_info.return_value = FAKE_NETWORK
+            zt_cls.return_value.set_network.return_value = FAKE_NETWORK
+            zt_member.return_value.set_member.return_value = FAKE_MEMBER
+            zt_member.return_value.get_member_peers.return_value = FAKE_PEERS
+            self.net = Networks(
+                name="RemoteNet",
+                controller=self.controller,
+                organization=self.org,
+                user=self.user,
+                network_id="nwid_r",
+            )
+            self.net.save()
+            self.member = Members(
+                name="Node", member_id="node0001", network=self.net
+            )
+            self.member.save()
+        from mqtt.models import Mqtt
+
+        Mqtt(member_id="node0001", serialnumber="BackOne2026 (60beb40956f7)").save()
+
+
+    def _rows(self, user):
+        self.client.force_login(user)
+        return self.client.get(reverse("app_members")).json()
+
+    def _join_group(self):
+        from django.contrib.auth.models import Group
+
+        self.user.groups.add(Group.objects.create(name="RemoteAccess"))
+
+    def test_denied_user_gets_no_urls(self):
+        """No RemoteAccess group: absent, not disabled."""
+        row = self._rows(self.user)[0]
+        self.assertIsNone(row["ssh_url"])
+        self.assertIsNone(row["web_url"])
+
+    def test_group_member_gets_both_urls(self):
+        self._join_group()
+        row = self._rows(self.user)[0]
+        self.assertEqual(
+            row["ssh_url"], "https://remote.manage.backone.cloud/rtty/60beb40956f7"
+        )
+        self.assertEqual(
+            row["web_url"],
+            "https://remote.manage.backone.cloud/web/60beb40956f7/http/127.0.0.1:80/",
+        )
+
+    def test_feature_flag_gates_each_button(self):
+        self.org.features = self.feat_ssh
+        self.org.save()
+        self._join_group()
+        row = self._rows(self.user)[0]
+        self.assertTrue(row["ssh_url"])
+        self.assertIsNone(row["web_url"])
+
+    def test_superuser_bypasses_feature_flags(self):
+        self.org.features = Features.objects.create(name="None", number_of_member=100)
+        self.org.save()
+        row = self._rows(self.admin)[0]
+        self.assertTrue(row["ssh_url"])
+        self.assertTrue(row["web_url"])
+
+    def test_offline_member_gets_no_urls(self):
+        self._join_group()
+        self.online.stop()
+        with mock.patch.object(Members, "is_online", return_value=False):
+            row = self._rows(self.user)[0]
+        self.assertIsNone(row["ssh_url"])
+        self.assertIsNone(row["web_url"])
+
+    def test_remote_id_extracts_parenthesised_hex_and_keeps_bare_ids(self):
+        from app.views import _remote_id
+
+        self.assertEqual(_remote_id("BackOne2026 (60beb40956f7)"), "60beb40956f7")
+        self.assertEqual(_remote_id(" 60beb40956f7 "), "60beb40956f7")
+        self.assertEqual(_remote_id(""), "")
+        self.assertEqual(_remote_id(None), "")

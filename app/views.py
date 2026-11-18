@@ -1,6 +1,7 @@
 import hashlib
 import json
 import logging
+import re
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -49,6 +50,24 @@ def _jitter(member_id, scale):
     a = int.from_bytes(h[0:4], "big") / 2**32
     b = int.from_bytes(h[4:8], "big") / 2**32
     return (a * 2 - 1) * scale, (b * 2 - 1) * scale
+
+
+_SERIAL_ID = re.compile(r"\(([0-9a-f]{6,})\)")
+
+
+def _remote_id(serial):
+    """rtty id from a serial field (V58).
+
+    Backend parity with ``MembersButtonHelper.ssh_button``/``web_button``
+    (``members/wagtail_hooks.py:117-150``) except for the id itself: the admin
+    appends the raw serial, which is ``BackOne2026 (60beb40956f7)`` here - a URL
+    path with spaces and parentheses the remote side cannot resolve. Peel the
+    parenthesised hex when present; otherwise keep the raw value so a device
+    reporting a bare id still gets a link.
+    """
+    serial = (serial or "").strip()
+    m = _SERIAL_ID.search(serial)
+    return m.group(1) if m else serial
 
 
 def member_qs(request):
@@ -178,6 +197,32 @@ def members(request):
         m = mqtt_by_member_id.get(member.member_id)
         if m:
             entry["mqtt"] = _mqtt_summary(m)
+
+    # Remote access (V58): gates resolved once per request, not per row.
+    user = request.user
+    if user.is_superuser:
+        allow_ssh = allow_web = True
+    else:
+        features = user.organization.features if user.organization else None
+        in_group = user.groups.filter(name=settings.REMOTE_ACCESS_GROUP_NAME).exists()
+        granted = bool(features and in_group)
+        allow_ssh = granted and features.ssh
+        allow_web = granted and features.web
+    rtty = settings.RTTY_URI.rstrip("/")
+    for entry in data:
+        entry["ssh_url"] = entry["web_url"] = None
+        if not (allow_ssh or allow_web) or not entry["is_online"]:
+            continue
+        serial = _remote_id(
+            getattr(mqtt_by_member_id.get(entry["member_id"]), "serialnumber", "")
+        )
+        if not serial:
+            continue
+        rid = urllib.parse.quote(serial, safe="")
+        if allow_ssh:
+            entry["ssh_url"] = f"{rtty}/rtty/{rid}"
+        if allow_web:
+            entry["web_url"] = f"{rtty}/web/{rid}/http/127.0.0.1:80/"
     return JsonResponse(data, safe=False)
 
 @login_required

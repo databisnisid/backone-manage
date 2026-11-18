@@ -33,6 +33,7 @@
                 <th class="px-4 py-3 font-medium">Member ID</th>
                 <th class="px-4 py-3 font-medium">IP</th>
                 <th class="px-4 py-3 font-medium">Status</th>
+                <th class="px-4 py-3 font-medium">Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -56,6 +57,34 @@
                     </template>
                     {{ m.is_online ? "online" : "offline" }}
                   </UBadge>
+                </td>
+                <td class="px-4 py-3">
+                  <div class="flex items-center gap-1">
+                    <UButton
+                      v-if="m.ssh_url"
+                      :to="m.ssh_url"
+                      target="_blank"
+                      rel="noreferrer"
+                      icon="i-lucide-terminal"
+                      size="xs"
+                      color="neutral"
+                      variant="ghost"
+                      aria-label="Remote SSH"
+                      @click.stop
+                    />
+                    <UButton
+                      v-if="m.web_url"
+                      :to="m.web_url"
+                      target="_blank"
+                      rel="noreferrer"
+                      icon="i-lucide-globe"
+                      size="xs"
+                      color="neutral"
+                      variant="ghost"
+                      aria-label="Remote web"
+                      @click.stop
+                    />
+                  </div>
                 </td>
               </tr>
             </tbody>

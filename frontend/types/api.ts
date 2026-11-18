@@ -36,6 +36,8 @@ export interface Member {
   problem_string: string;
   is_new: number;
   is_authorized: number;
+  ssh_url?: string | null;
+  web_url?: string | null;
   network_id: string;
   organization: string | null;
   mqtt?: MqttSummary | null;
