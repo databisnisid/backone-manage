@@ -365,9 +365,12 @@ async function fetchIpLoc(ip: string): Promise<google.maps.LatLngLiteral | null>
 
 /* ---- Map init ---- */
 
+/** Fallback center when `mapCenter` is unset: matches Django's
+ *  `GEO_WIDGET_DEFAULT_LOCATION` (Monas), so a member without a location and a
+ *  no-geocode preview land on the same point the backend would use. */
 function parseCenter(s: string): google.maps.LatLngLiteral {
   const [lat, lng] = String(s || "").split(",").map(Number);
-  return lat && lng ? { lat, lng } : { lat: -6.2, lng: 106.8 };
+  return Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : { lat: -6.175349682264274, lng: 106.82715256580741 };
 }
 
 async function loadMap() {
@@ -396,10 +399,14 @@ async function loadMap() {
     zoom: props.single ? props.zoom : Number(config.public.mapZoom) || 13,
   });
   if (props.single) {
-    // Single-pin map: no clustering, so mount the marker directly.
+    // Single-pin map: no clustering, so mount the marker directly. Without a
+    // coordinate the map still renders, centered on the default location, so
+    // the member edit modal has a map to show before any geocode lands.
     map.setOptions({ streetViewControl: false });
-    addMemberMarker({ lat: props.lat!, lng: props.lng!, name: "", member_id: "", color: "#0ea5e9" })
-      .setMap(map);
+    if (props.lat != null && props.lng != null) {
+      addMemberMarker({ lat: props.lat, lng: props.lng, name: "", member_id: "", color: "#0ea5e9" })
+        .setMap(map);
+    }
   } else {
     await refreshMarkers();
     if (props.routes && props.routes.length > 0) {
@@ -409,15 +416,23 @@ async function loadMap() {
   ready.value = true;
 }
 
-/* V51: the preview panel mounts on the first geocode and stays mounted while
- *  `preview` changes, so a later successful blur must move the pin. */
+/* V51: the preview panel mounts once and stays mounted while `preview` changes,
+ *  so a later blur must move the pin — and clearing the address must remove it
+ *  rather than leave a pin on a stale point. */
 watch(
   () => [props.lat, props.lng],
   () => {
-    if (!props.single || !map || props.lat == null || props.lng == null) return;
+    if (!props.single || !map) return;
+    if (props.lat == null || props.lng == null) {
+      markers.forEach((m) => m.setMap(null));
+      markers = [];
+      map.setCenter(parseCenter(config.public.mapCenter));
+      return;
+    }
     const loc = { lat: props.lat, lng: props.lng };
     map.setCenter(loc);
-    markers[0]?.setPosition(loc);
+    if (markers[0]) markers[0].setPosition(loc);
+    else addMemberMarker({ lat: loc.lat, lng: loc.lng, name: "", member_id: "", color: "#0ea5e9" }).setMap(map);
   },
 );
 

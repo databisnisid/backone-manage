@@ -332,10 +332,7 @@
             <UFormField label="Address" name="address">
               <UInput v-model="form.address" placeholder="Resolved to a map point on save" @blur="resolveAddress" @keydown.enter="addressEnter" />
             </UFormField>
-            <div
-              v-if="preview.lat != null && preview.lng != null"
-              class="mt-2 overflow-hidden rounded-lg border border-default"
-            >
+            <div class="mt-2 overflow-hidden rounded-lg border border-default">
               <MapPanel :lat="preview.lat" :lng="preview.lng" height="h-44" :zoom="15" single />
             </div>
             <p v-if="geocodeHint" class="mt-1 text-xs text-red-600">{{ geocodeHint }}</p>
