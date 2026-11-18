@@ -44,7 +44,6 @@
             <USelect
               v-model="form.network_id"
               :items="networks.map((n) => ({ label: n.name, value: n.network_id }))"
-              class="w-full"
             />
           </UFormField>
           <div v-for="d in DAYS" :key="d.key" class="flex items-center gap-3">

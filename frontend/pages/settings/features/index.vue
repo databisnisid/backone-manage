@@ -44,16 +44,16 @@
         <UForm class="space-y-3">
           <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <UFormField label="Name">
-              <UInput v-model="form.name" class="w-full" />
+              <UInput v-model="form.name" />
             </UFormField>
             <UFormField label="Description">
-              <UInput v-model="form.description" class="w-full" />
+              <UInput v-model="form.description" />
             </UFormField>
             <UFormField label="Number of Networks">
-              <UInput v-model.number="form.number_of_network" type="number" min="0" class="w-full" />
+              <UInput v-model.number="form.number_of_network" type="number" min="0" />
             </UFormField>
             <UFormField label="Number of Members">
-              <UInput v-model.number="form.number_of_member" type="number" min="0" class="w-full" />
+              <UInput v-model.number="form.number_of_member" type="number" min="0" />
             </UFormField>
           </div>
           <div class="grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-3">
