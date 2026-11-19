@@ -10,8 +10,8 @@ const links = computed(() => {
     [
       { label: "Dashboard", icon: "i-lucide-house", to: "/", onSelect: () => onSelect() },
       { label: "Members", icon: "i-lucide-users", to: "/members", onSelect: () => onSelect() },
-      { label: "MQTT", icon: "i-lucide-activity", to: "/mqtt", onSelect: () => onSelect() },
       { label: "Networks", icon: "i-lucide-network", to: "/networks", onSelect: () => onSelect() },
+      { label: "MQTT", icon: "i-lucide-activity", to: "/mqtt", onSelect: () => onSelect() },
     ],
   ];
   if (auth.isSuperuser) {
@@ -65,9 +65,9 @@ async function logout() {
         </NuxtLink>
       </template>
 
-      <template #default>
+      <template #default="{ collapsed }">
         <template v-for="(group, gi) in links" :key="gi">
-          <UNavigationMenu :items="group" orientation="vertical" />
+          <UNavigationMenu :items="group" orientation="vertical" :collapsed="collapsed" tooltip />
           <USeparator v-if="gi < links.length - 1" class="my-2" />
         </template>
       </template>
