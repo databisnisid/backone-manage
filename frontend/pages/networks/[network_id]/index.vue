@@ -60,36 +60,6 @@
           </table>
           <div v-if="routes.length === 0" class="p-6 text-sm text-(--ui-text-dimmed)">No routes configured.</div>
         </div>
-
-        <!-- Rules (one rule set per network, gated on Features.network_rules) -->
-        <template v-if="canEditRules">
-          <h2 class="text-sm font-medium text-(--ui-text-dimmed)">Rules</h2>
-          <div class="rounded-lg border border-default bg-(--ui-bg) p-4">
-            <div v-if="!rules" class="text-sm text-(--ui-text-dimmed)">
-              No rule set configured for this network.
-            </div>
-            <UForm v-else :state="rulesForm" class="space-y-3" @submit="saveRules">
-              <!-- Name is not editable: networks/signals.py:39 rewrites
-                   NetworkRules.name from the network on every network save. -->
-              <div class="flex items-center gap-3">
-                <USwitch v-model="rulesForm.is_block_rule" />
-                <span class="text-sm">Block traffic</span>
-              </div>
-              <UFormField label="Rules definition" name="rules_definition">
-                <UTextarea
-                  v-model="rulesForm.rules_definition"
-                  :rows="18"
-                  class="w-full font-mono"
-                />
-              </UFormField>
-              <p v-if="rulesError" class="rounded bg-red-50 p-2 text-sm whitespace-pre-wrap text-red-700 dark:bg-red-900/20 dark:text-red-400">{{ rulesError }}</p>
-              <div class="flex items-center justify-end gap-3">
-                <span v-if="rulesSaved" class="text-sm text-(--ui-text-dimmed)">Saved</span>
-                <UButton type="submit" :loading="rulesSaving">Save</UButton>
-              </div>
-            </UForm>
-          </div>
-        </template>
       </div>
 
       <UModal v-model:open="modalOpen" title="Add Route">
@@ -114,8 +84,8 @@
 </template>
 
 <script setup lang="ts">
-import type { NetworkDetail, NetworkRules, Route } from "~/types/api";
-import { ApiError } from "~/utils/api";
+import type { NetworkDetail, Route } from "~/types/api";
+import { apiErrorText } from "~/utils/api";
 
 const route = useRoute();
 const networkId = route.params.network_id as string;
@@ -125,54 +95,12 @@ if (!loggedIn) {
   window.location.assign("/");
 }
 
-const auth = useAuthStore();
-const canEditRules = computed(() => !!auth.me?.features.network_rules);
-
 const net = ref<NetworkDetail | null>(null);
 const routes = ref<Route[]>([]);
-const rules = ref<NetworkRules | null>(null);
 
 if (loggedIn) {
   net.value = await fetchNetworkDetail(networkId);
   routes.value = await fetchRoutes(networkId);
-  if (canEditRules.value) {
-    // 404 = no rule set for this network; not an error worth showing.
-    rules.value = await fetchNetworkRules(networkId).catch(() => null);
-  }
-}
-
-// Rules editor state
-const rulesForm = reactive({ name: "", rules_definition: "", is_block_rule: false });
-const rulesSaving = ref(false);
-const rulesError = ref("");
-const rulesSaved = ref(false);
-
-// Sync the editor from the loaded row. No error/saved resets here: the pre-flush
-// watch would fire after `saveRules` sets them, clearing the confirmation.
-watch(
-  rules,
-  (r) => {
-    rulesForm.name = r?.name ?? "";
-    rulesForm.rules_definition = r?.rules_definition ?? "";
-    rulesForm.is_block_rule = r?.is_block_rule ?? false;
-  },
-  { immediate: true },
-);
-
-async function saveRules() {
-  rulesSaving.value = true;
-  rulesError.value = "";
-  rulesSaved.value = false;
-  try {
-    rules.value = await updateNetworkRules(networkId, { ...rulesForm });
-    rulesSaved.value = true;
-  } catch (e: unknown) {
-    // The server's Node compile error is the only signal that the rule text is
-    // invalid, so show it verbatim.
-    rulesError.value = errorText(e);
-  } finally {
-    rulesSaving.value = false;
-  }
 }
 
 // Modal state
@@ -188,21 +116,6 @@ function openCreate() {
   modalOpen.value = true;
 }
 
-/** Human text from an API failure; field errors flatten to `field: msg; …`. */
-function errorText(e: unknown): string {
-  const data = e instanceof ApiError ? e.data : e;
-  const detail =
-    typeof data === "object" && data !== null && "error" in data
-      ? (data as { error: unknown }).error
-      : data;
-  if (typeof detail === "string") return detail;
-  if (typeof detail === "object" && detail !== null) {
-    return Object.entries(detail as Record<string, unknown>)
-      .map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(", ") : String(v)}`)
-      .join("; ");
-  }
-  return "Save failed";
-}
 
 async function submit() {
   saving.value = true;
@@ -212,7 +125,7 @@ async function submit() {
     modalOpen.value = false;
     routes.value = await fetchRoutes(networkId);
   } catch (e: unknown) {
-    error.value = errorText(e);
+    error.value = apiErrorText(e);
   } finally {
     saving.value = false;
   }

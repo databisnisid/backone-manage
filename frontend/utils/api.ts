@@ -6,6 +6,21 @@ export class ApiError extends Error {
   }
 }
 
+/** Human text from an API failure; field errors flatten to `field: msg; …`. */
+export function apiErrorText(e: unknown): string {
+  const data: unknown = e instanceof ApiError ? e.data : e;
+  if (typeof data === "string") return data;
+  if (typeof data !== "object" || data === null) return "Save failed";
+  const detail = "error" in data ? data.error : data;
+  if (typeof detail === "string") return detail;
+  if (typeof detail === "object" && detail !== null) {
+    return Object.entries(detail)
+      .map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(", ") : String(v)}`)
+      .join("; ");
+  }
+  return "Save failed";
+}
+
 import { useBackendStore } from "~/stores/backend";
 import type { Controller, WebFilter, WebFilterOrg, WebFilterMember, ZabbixConfig, MonitorRule, MonitorItem, HSUser, HSNode, HSPreauthkey, LicenseItem } from "~/types/api";
 import type { Route, NetworkDetail, NetworkRules, AccessLogs, MemberWritable, ControllerMemberOption, MqttTelemetryRow } from "~/types/api";
