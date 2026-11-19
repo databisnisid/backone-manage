@@ -60,7 +60,9 @@
                     {{ r.is_fresh ? "fresh" : "stale" }}
                   </UBadge>
                 </td>
-                <td class="px-4 py-3 text-xs text-(--ui-text-dimmed)">{{ fmt(r.updated_at) }}</td>
+                <td class="px-4 py-3 text-xs text-(--ui-text-dimmed)" :title="fmt(r.updated_at)">
+                  {{ fmtRelative(r.updated_at) }}
+                </td>
               </tr>
               <tr v-if="!visible.length">
                 <td colspan="8" class="px-4 py-6 text-center text-(--ui-text-dimmed)">No telemetry</td>
@@ -98,8 +100,26 @@ const visible = computed<MqttTelemetryRow[]>(() => {
   );
 });
 
+const rtf = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
+const UNITS: [Intl.RelativeTimeFormatUnit, number][] = [
+  ["year", 31536000],
+  ["month", 2592000],
+  ["day", 86400],
+  ["hour", 3600],
+  ["minute", 60],
+];
+
 function fmt(value: string | null) {
   return value ? new Date(value).toLocaleString() : "—";
+}
+
+function fmtRelative(value: string | null) {
+  if (!value) return "—";
+  const seconds = Math.round((new Date(value).getTime() - Date.now()) / 1000);
+  for (const [unit, size] of UNITS) {
+    if (Math.abs(seconds) >= size) return rtf.format(Math.round(seconds / size), unit);
+  }
+  return rtf.format(seconds, "second");
 }
 
 function navigateToMember(id: string) {
