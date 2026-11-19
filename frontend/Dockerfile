@@ -4,16 +4,15 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
 
-# NUXT_PUBLIC_* is inlined at `nuxt generate` time, so the key must be present
-# during the build (frontend/.env is gitignored and absent in CI checkouts).
-ARG NUXT_PUBLIC_GOOGLE_MAPS_API_KEY=""
-ARG NUXT_PUBLIC_MAP_CENTER=""
-ARG NUXT_PUBLIC_MAP_ZOOM=""
-ARG NUXT_PUBLIC_MAP_REFRESH_INTERVAL=""
-ENV NUXT_PUBLIC_GOOGLE_MAPS_API_KEY=$NUXT_PUBLIC_GOOGLE_MAPS_API_KEY \
-    NUXT_PUBLIC_MAP_CENTER=$NUXT_PUBLIC_MAP_CENTER \
-    NUXT_PUBLIC_MAP_ZOOM=$NUXT_PUBLIC_MAP_ZOOM \
-    NUXT_PUBLIC_MAP_REFRESH_INTERVAL=$NUXT_PUBLIC_MAP_REFRESH_INTERVAL
+# NUXT_PUBLIC_* is inlined at `nuxt generate` time. Declared without defaults so an
+# unset build arg leaves the variable *absent* and `frontend/.env` /
+# `nuxt.config.ts` defaults win — an ARG default would enter the build env as an
+# empty string and blank the maps key.
+ARG NUXT_PUBLIC_GOOGLE_MAPS_API_KEY
+ARG NUXT_PUBLIC_MAP_CENTER
+ARG NUXT_PUBLIC_MAP_ZOOM
+ARG NUXT_PUBLIC_MAP_REFRESH_INTERVAL
+
 COPY . .
 RUN npm run generate
 
