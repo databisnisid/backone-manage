@@ -185,7 +185,43 @@ export interface NetworkRules {
   name: string;
   rules_definition: string;
   is_block_rule: boolean;
+  mode: RuleMode;
+  template_config: TemplateConfig;
   network_id: string;
+}
+
+export type RuleMode = "templated" | "custom";
+
+// Mirrors networks/rules_template.py. `ports` rows are free-form; the named
+// protocols carry fixed port constants the server owns (V62).
+export interface TemplatePort {
+  protocol: "tcp" | "udp";
+  port: number;
+}
+
+export interface TemplateConfig {
+  enabled?: boolean;
+  layer2?: ("ipv4" | "arp" | "ipv6")[];
+  protocols?: ("http" | "https" | "ssh" | "dns" | "ping")[];
+  ports?: TemplatePort[];
+  excluded_members?: string[];
+}
+
+export interface RuleCheatsheet {
+  actions: string[];
+  matches: { keyword: string; args: number; api: string | null }[];
+  ethertypes: string[];
+  ip_protocols: string[];
+  clauses: string[];
+}
+
+export interface RuleValidation {
+  ok: boolean;
+  rules?: unknown[];
+  count?: number;
+  error?: string;
+  line?: number | null;
+  column?: number | null;
 }
 
 

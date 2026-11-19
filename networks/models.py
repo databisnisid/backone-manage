@@ -8,12 +8,20 @@ from config.utils import to_json, to_dictionary
 from django.utils.translation import gettext as _
 from django.utils.html import format_html
 from controllers.backend import Zerotier
+from networks.rules_template import (
+    MAX_RULE_ENTRIES,
+    generate_rules,
+    validate_template_config,
+)
 from django.core.exceptions import ObjectDoesNotExist
 from ipaddress import ip_network
 from django.core.exceptions import ValidationError
 from django.conf import settings
+import json
 import os
 import subprocess
+import re
+import tempfile
 
 # from config import settings
 
@@ -477,6 +485,50 @@ DEFAULT_RULE = """
 """
 
 
+_COMPILER_ERROR = re.compile(r"line (\d+) column (\d+): (.*)")
+
+
+def run_rule_compiler(text):
+    """Compile a rule definition through the Node CLI (SPEC V63, V67).
+
+    Returns `{"ok", "compiled", "error", "line", "column", "count"}`. Every call
+    gets its own temp file — the old fixed `/tmp/net-rule-<network_id>.rules`
+    let two admins validating the same network read each other's script.
+    """
+    fd, path = tempfile.mkstemp(suffix=".ztrules")
+    try:
+        with os.fdopen(fd, "w") as fh:
+            fh.write(text)
+        output = subprocess.run(
+            [settings.NODEJS, settings.CLIJS, path],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            shell=False,
+        ).stdout.decode("utf-8")
+    finally:
+        os.unlink(path)
+
+    if "ERROR" in output:
+        # `ERROR parsing <file> line N column M: <msg>` — keep the position.
+        match = _COMPILER_ERROR.search(output)
+        if match:
+            return {
+                "ok": False,
+                "error": match.group(3).strip(),
+                "line": int(match.group(1)),
+                "column": int(match.group(2)),
+            }
+        return {"ok": False, "error": output.strip(), "line": None, "column": None}
+
+    try:
+        compiled = json.loads(output)
+        count = len(compiled["config"]["rules"])
+    except (ValueError, KeyError, TypeError):
+        return {"ok": False, "error": output.strip(), "line": None, "column": None}
+    return {"ok": True, "compiled": compiled, "count": count, "error": None,
+            "line": None, "column": None}
+
+
 class NetworkRules(models.Model):
     def limit_choices_to_current_user():
         """
@@ -507,6 +559,17 @@ class NetworkRules(models.Model):
 
     is_block_rule = models.BooleanField(_("Block Traffic"), default=False)
 
+    # SPEC V62: exactly one authority per mode. In "templated" the definition
+    # below is regenerated from `template_config` on every save; switching to
+    # "custom" leaves the config untouched, so a round trip loses nothing.
+    mode = models.CharField(
+        _("Mode"),
+        max_length=16,
+        choices=[("templated", "Templated"), ("custom", "Custom")],
+        default="custom",
+    )
+    template_config = models.JSONField(_("Template Configuration"), default=dict, blank=True)
+
     user = models.ForeignKey(User, on_delete=models.CASCADE, verbose_name=_("Owner"))
 
     organization = models.ForeignKey(
@@ -527,66 +590,53 @@ class NetworkRules(models.Model):
     def __str__(self):
         return "%s" % self.network
 
-    def clean(self):
+    def _apply_template(self):
+        """SPEC V62/V65: in templated mode the config is the only authority.
 
-        filename_rule = "/tmp/net-rule-" + self.network.network_id + ".rules"
-        file = open(filename_rule, "w")
-        file.write(self.rules_definition)
-        file.close()
+        Runs before both `clean()` and `save()` so `full_clean()` validates the
+        text that will actually be stored, never whatever the client posted.
+        """
+        if self.mode != "templated":
+            return
+        # Imported here: members.models imports this module at top level.
+        from members.models import Members
 
-        result = subprocess.run(
-            [settings.NODEJS, settings.CLIJS, filename_rule],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            shell=False,
+        member_ids = set(
+            Members.objects.filter(network=self.network).values_list("member_id", flat=True)
         )
-
-        result_txt = result.stdout.decode("utf-8")
-
-        print("RESULT", result_txt)
-        if "ERROR" in result_txt:
-            error_msg = result_txt.split(":")
-            # print(rules)
+        validate_template_config(self.template_config or {}, member_ids)
+        self.rules_definition, entries = generate_rules(self.template_config or {})
+        if entries > MAX_RULE_ENTRIES:
             raise ValidationError(
-                {"rules_definition": _("Syntax Error: " + error_msg[1])}
+                {
+                    "rules_definition": _(
+                        "Generated rule set is too large: %(n)d of %(max)d entries."
+                    )
+                    % {"n": entries, "max": MAX_RULE_ENTRIES}
+                }
             )
-        print(self.rules)
-        # os.remove(filename_rule)
+
+    def clean(self):
+        self._apply_template()
+        text = "drop;" if self.is_block_rule else self.rules_definition
+        # SPEC V67: one compiler path, one temp file per call, always removed.
+        result = run_rule_compiler(text)
+        if not result["ok"]:
+            raise ValidationError({"rules_definition": _("Syntax Error: " + result["error"])})
 
     def save(self):
         self.user = self.network.user
         self.organization = self.network.organization
 
         if self.rules_definition is not None:
-            filename_rule = "/tmp/net-rule-" + self.network.network_id + ".rules"
-            file = open(filename_rule, "w")
+            self._apply_template()
+            text = "drop;" if self.is_block_rule else self.rules_definition
 
-            rules_definition = self.rules_definition
-            if self.is_block_rule:
-                rules_definition = "drop;"
+            result = run_rule_compiler(text)
+            if not result["ok"]:
+                raise ValidationError({"rules_definition": _("Syntax Error: " + result["error"])})
 
-            file.write(rules_definition)
-            # file.write(self.rules_definition)
-            file.close()
-
-            # if self.rules_definition is not None:
-            # if rules_definition is not None:
-            print("FILENAME ", filename_rule)
-
-            result = subprocess.run(
-                [settings.NODEJS, settings.CLIJS, filename_rule],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                shell=False,
-            )
-
-            self.rules = result.stdout.decode("utf-8")
-            rules_clean = to_json(self.rules.replace("\n", ""))
-            data = rules_clean["config"]
+            self.rules = json.dumps(result["compiled"])
             zt = Zerotier(self.network.controller.uri, self.network.controller.token)
-            print(data)
-            zt.set_network(self.network.network_id, data)
-            # self.network.save()
-
-            os.remove(filename_rule)
+            zt.set_network(self.network.network_id, result["compiled"]["config"])
         return super(NetworkRules, self).save()

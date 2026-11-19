@@ -20,7 +20,13 @@ urlpatterns = [
     path("mqtt/", views.mqtt_list, name="app_mqtt"),
     path("summary/", views.summary, name="app_summary"),
     path("networks/<str:network_id>/rules/", views.network_rules, name="app_network_rules"),
+    path(
+        "networks/<str:network_id>/rules/validate/",
+        views.network_rules_validate,
+        name="app_network_rules_validate",
+    ),
     path("member-peers/<str:member_id>/", views.member_peers, name="app_member_peers"),
+    path("rules/cheatsheet/", views.rules_cheatsheet, name="app_rules_cheatsheet"),
     path("monitor-rules/", views.monitor_rules, name="app_monitor_rules"),
     path("monitor-rules/<int:rule_id>/", views.monitor_rules_detail, name="app_monitor_rules_detail"),
     path("monitor-items/", views.monitor_items, name="app_monitor_items"),

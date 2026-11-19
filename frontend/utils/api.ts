@@ -23,7 +23,7 @@ export function apiErrorText(e: unknown): string {
 
 import { useBackendStore } from "~/stores/backend";
 import type { Controller, WebFilter, WebFilterOrg, WebFilterMember, ZabbixConfig, MonitorRule, MonitorItem, HSUser, HSNode, HSPreauthkey, LicenseItem } from "~/types/api";
-import type { Route, NetworkDetail, NetworkRules, AccessLogs, MemberWritable, ControllerMemberOption, MqttTelemetryRow } from "~/types/api";
+import type { Route, NetworkDetail, NetworkRules, AccessLogs, MemberWritable, ControllerMemberOption, MqttTelemetryRow, RuleMode, RuleValidation, RuleCheatsheet, TemplateConfig } from "~/types/api";
 // csrftoken cookie lives on the backend domain — invisible to this cross-origin
 // CSRF token: read from X-CSRFToken header on any backend response.
 // The backend middleware sets this header on every response, so the SPA
@@ -150,10 +150,31 @@ export function fetchNetworkRules(networkId: string): Promise<NetworkRules> {
 
 export function updateNetworkRules(
   networkId: string,
-  data: { name: string; rules_definition: string; is_block_rule: boolean },
+  data: {
+    name?: string;
+    rules_definition?: string;
+    is_block_rule: boolean;
+    mode: RuleMode;
+    template_config?: TemplateConfig;
+  },
 ): Promise<NetworkRules> {
   return api<NetworkRules>(`/api/app/networks/${networkId}/rules/`, {
     method: "PUT",
+    body: JSON.stringify(data),
+  });
+}
+
+export function fetchRulesCheatsheet(): Promise<RuleCheatsheet> {
+  return api<RuleCheatsheet>("/api/app/rules/cheatsheet/");
+}
+
+// Compile-only dry run: writes nothing, pushes nothing (SPEC V63/V67).
+export function validateNetworkRules(
+  networkId: string,
+  data: { rules_definition?: string; is_block_rule?: boolean; mode?: RuleMode; template_config?: TemplateConfig },
+): Promise<RuleValidation> {
+  return api<RuleValidation>(`/api/app/networks/${networkId}/rules/validate/`, {
+    method: "POST",
     body: JSON.stringify(data),
   });
 }

@@ -23,7 +23,13 @@ from controllers.models import Controllers
 from controllers.backend import Zerotier
 from connectors.redis_ipinfo import get_ip_loc
 import subprocess
-from networks.models import NetworkRules
+from networks.models import NetworkRules, run_rule_compiler
+from networks.cheatsheet import load_cheatsheet
+from networks.rules_template import (
+    MAX_RULE_ENTRIES,
+    generate_rules,
+    validate_template_config,
+)
 from mqtt.models import Mqtt
 from monitor.models import MonitorRules, MonitorItems, OperationalTime
 from accounts.models import Features, Organizations, Devices
@@ -650,11 +656,8 @@ def network_update(request, network_id):
     })
 
 
-@login_required
-@never_cache
-def network_rules(request, network_id):
-    """GET/PUT NetworkRules for a network (OneToOne — single rule set per network)."""
-    # Gate first: a denied caller must not learn whether a rule set exists.
+def _rules_gate(request):
+    """SPEC V61: the flag is checked before any network lookup."""
     if not _can_edit_network_rules(request.user):
         return JsonResponse(
             {
@@ -663,6 +666,28 @@ def network_rules(request, network_id):
             },
             status=403,
         )
+    return None
+
+
+def _rules_payload(nr):
+    return {
+        "id": nr.id,
+        "name": nr.name,
+        "rules_definition": nr.rules_definition,
+        "is_block_rule": nr.is_block_rule,
+        "mode": nr.mode,
+        "template_config": nr.template_config or {},
+        "network_id": nr.network.network_id,
+    }
+
+
+@login_required
+@never_cache
+def network_rules(request, network_id):
+    """GET/PUT NetworkRules for a network (OneToOne — single rule set per network)."""
+    denied = _rules_gate(request)
+    if denied:
+        return denied
     net = network_qs(request).filter(network_id=network_id).first()
     if not net:
         return JsonResponse({"error": "network not found"}, status=404)
@@ -675,13 +700,7 @@ def network_rules(request, network_id):
     if request.method == "GET":
         if not nr:
             return JsonResponse({"error": "no rules set"}, status=404)
-        return JsonResponse({
-            "id": nr.id,
-            "name": nr.name,
-            "rules_definition": nr.rules_definition,
-            "is_block_rule": nr.is_block_rule,
-            "network_id": nr.network.network_id,
-        })
+        return JsonResponse(_rules_payload(nr))
 
     if request.method == "PUT":
         try:
@@ -689,20 +708,49 @@ def network_rules(request, network_id):
         except (json.JSONDecodeError, ValueError):
             return JsonResponse({"error": "invalid JSON"}, status=400)
 
+        mode = body.get("mode", "custom")
+        if mode not in ("templated", "custom"):
+            return JsonResponse({"error": {"mode": ["Unknown mode."]}}, status=400)
+
         rules_definition = body.get("rules_definition", "").strip()
         is_block_rule = body.get("is_block_rule", False)
-        name = body.get("name", "Default Rules").strip()
+        # SPEC V62: switching to custom leaves the stored config untouched, so
+        # only overwrite when the client actually sent one.
+        template_config = body.get("template_config", nr.template_config if nr else {})
 
-        if not rules_definition and not is_block_rule:
+        # SPEC V65: reject a config the generator would silently ignore, before
+        # any write. A templated PUT legitimately posts no rules_definition, so
+        # the "Required." guard applies to custom mode only (T41).
+        if mode == "templated":
+            member_ids = set(
+                member_qs(request).filter(network=net).values_list("member_id", flat=True)
+            )
+            try:
+                validate_template_config(template_config, member_ids)
+            except ValidationError as e:
+                return JsonResponse({"error": e.message_dict}, status=400)
+        elif not rules_definition and not is_block_rule:
             return JsonResponse({"error": {"rules_definition": ["Required."]}}, status=400)
 
         if nr:
-            nr.name = name
             nr.rules_definition = rules_definition
             nr.is_block_rule = is_block_rule
+            nr.mode = mode
+            nr.template_config = template_config
         else:
-            nr = NetworkRules(name=name, network=net, rules_definition=rules_definition, is_block_rule=is_block_rule)
+            nr = NetworkRules(
+                name="Default Rules",
+                network=net,
+                rules_definition=rules_definition,
+                is_block_rule=is_block_rule,
+                mode=mode,
+                template_config=template_config,
+            )
 
+        # `clean()` validates `user`/`organization` before `save()` derives them
+        # from the network (networks/models.py:627), so set them first.
+        nr.user = net.user
+        nr.organization = net.organization
         try:
             nr.full_clean()
         except ValidationError as e:
@@ -715,17 +763,86 @@ def network_rules(request, network_id):
         except subprocess.CalledProcessError as e:
             return JsonResponse({"error": f"Rule compilation failed: {e.output}"}, status=400)
         except Exception as e:
+            logger.exception("network_rules save failed")
             return JsonResponse({"error": str(e)}, status=400)
 
-        return JsonResponse({
-            "id": nr.id,
-            "name": nr.name,
-            "rules_definition": nr.rules_definition,
-            "is_block_rule": nr.is_block_rule,
-            "network_id": nr.network.network_id,
-        })
+        return JsonResponse(_rules_payload(nr))
 
     return JsonResponse({"error": "method not allowed"}, status=405)
+
+
+@login_required
+@never_cache
+def rules_cheatsheet(request):
+    """Grammar reference for the Rules subpage (SPEC V64).
+
+    Rendered from `rule-compiler.js`'s own tables, never a second grammar.
+    """
+    return JsonResponse(load_cheatsheet())
+
+
+@login_required
+@never_cache
+def network_rules_validate(request, network_id):
+    """Compile-only dry run (SPEC V63, V67) — writes nothing, pushes nothing."""
+    if request.method != "POST":
+        return JsonResponse({"error": "method not allowed"}, status=405)
+
+    denied = _rules_gate(request)
+    if denied:
+        return denied
+    net = network_qs(request).filter(network_id=network_id).first()
+    if not net:
+        return JsonResponse({"error": "network not found"}, status=404)
+
+    try:
+        body = json.loads(request.body)
+    except (json.JSONDecodeError, ValueError):
+        return JsonResponse({"error": "invalid JSON"}, status=400)
+
+    if body.get("is_block_rule"):
+        # save() compiles this literal and ignores the text (models.py:565).
+        result = run_rule_compiler("drop;")
+    elif body.get("mode") == "templated":
+        template_config = body.get("template_config", {})
+        member_ids = set(
+            member_qs(request).filter(network=net).values_list("member_id", flat=True)
+        )
+        try:
+            validate_template_config(template_config, member_ids)
+        except ValidationError as e:
+            return JsonResponse(
+                {"ok": False, "error": str(e.message_dict), "line": None, "column": None}
+            )
+        text, entries = generate_rules(template_config)
+        if entries > MAX_RULE_ENTRIES:
+            return JsonResponse(
+                {
+                    "ok": False,
+                    "error": (
+                        f"Generated rule set is too large: "
+                        f"{entries} of {MAX_RULE_ENTRIES} entries."
+                    ),
+                    "line": None,
+                    "column": None,
+                }
+            )
+        result = run_rule_compiler(text)
+    else:
+        result = run_rule_compiler(body.get("rules_definition", ""))
+
+    if not result["ok"]:
+        return JsonResponse(
+            {
+                "ok": False,
+                "error": result["error"],
+                "line": result["line"],
+                "column": result["column"],
+            }
+        )
+    return JsonResponse(
+        {"ok": True, "rules": result["compiled"]["config"]["rules"], "count": result["count"]}
+    )
 
 
 

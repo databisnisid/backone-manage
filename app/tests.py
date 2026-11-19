@@ -1091,3 +1091,203 @@ class NetworkRulesFeatureGateTests(TestCase):
         self.assertTrue(self.client.get(reverse("app_me")).json()["features"]["network_rules"])
         self.client.force_login(self.root)
         self.assertTrue(self.client.get(reverse("app_me")).json()["features"]["network_rules"])
+
+
+class NetworkRulesModeTests(TestCase):
+    """SPEC T41/T42/T43: templated regeneration, validate endpoint, V65 guard."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.features = Features.objects.create(name="RulesOn", network_rules=True)
+        with mock.patch.object(Controllers, "save", autospec=True):
+            cls.org = Organizations(name="RulesOrg", features=cls.features)
+            cls.org.save()
+        with mock.patch("controllers.backend.Zerotier.status", return_value=FAKE_STATUS):
+            cls.controller = Controllers(name="ctl", uri="http://c:9993", token="tok")
+            cls.controller.save()
+        cls.user = User.objects.create_user(
+            username="rules", email="rules@t.co", password="x", organization=cls.org
+        )
+        cls.net = cls.make_net("Net")
+
+    @classmethod
+    def make_net(cls, name):
+        nwid = f"nwid_{name}"
+        with mock.patch("controllers.backend.Zerotier.status", return_value=FAKE_STATUS), \
+             mock.patch("controllers.backend.Zerotier.add_network",
+                        return_value=dict(FAKE_NETWORK, nwid=nwid)), \
+             mock.patch("controllers.backend.Zerotier.get_network_info",
+                        return_value=dict(FAKE_NETWORK, nwid=nwid)), \
+             mock.patch("controllers.backend.Zerotier.set_network",
+                        return_value=FAKE_NETWORK), \
+             mock.patch("controllers.backend.Zerotier.get_member_info",
+                        return_value=dict(FAKE_MEMBER, ipAssignments=[])), \
+             mock.patch("controllers.backend.Zerotier.set_member",
+                        return_value=dict(FAKE_MEMBER)):
+            net = Networks(
+                name=name,
+                controller=cls.controller,
+                organization=cls.org,
+                user=cls.user,
+                network_id=nwid,
+            )
+            net.save()
+            return net
+
+    def _member(self, member_id):
+        with mock.patch("members.models.Zerotier") as zt:
+            zt.return_value.set_member.return_value = FAKE_MEMBER
+            zt.return_value.get_member_peers.return_value = FAKE_PEERS
+            m = Members(
+                network=self.net, member_id=member_id, name=member_id,
+                user=self.user, organization=self.org,
+            )
+            m.save()
+        return m
+
+    def setUp(self):
+        self.client.force_login(self.user)
+        self.url = reverse("app_network_rules", args=[self.net.network_id])
+        self.validate_url = reverse("app_network_rules_validate", args=[self.net.network_id])
+        patchers = [
+            mock.patch("controllers.backend.Zerotier"),
+            mock.patch("networks.models.Zerotier"),
+            mock.patch("members.models.Zerotier"),
+        ]
+        mocks = []
+        for p in patchers:
+            mocks.append(p.start())
+            self.addCleanup(p.stop)
+        for zt_cls in mocks:
+            zt_cls.return_value.status.return_value = FAKE_STATUS
+            zt_cls.return_value.get_node_id.return_value = FAKE_STATUS["address"]
+            zt_cls.return_value.add_network.return_value = dict(
+                FAKE_NETWORK, nwid=self.net.network_id
+            )
+            zt_cls.return_value.get_network_info.return_value = dict(
+                FAKE_NETWORK, nwid=self.net.network_id, routes=[]
+            )
+            zt_cls.return_value.list_networks.return_value = [self.net.network_id]
+            zt_cls.return_value.set_network.return_value = FAKE_NETWORK
+            zt_cls.return_value.get_member_info.return_value = dict(
+                FAKE_MEMBER, ipAssignments=[]
+            )
+            zt_cls.return_value.set_member.return_value = FAKE_MEMBER
+            zt_cls.return_value.get_member_peers.return_value = FAKE_PEERS
+        self.set_network = mocks[1].return_value.set_network
+
+    def put(self, **body):
+        r = self.client.put(
+            self.url, data=json.dumps(body), content_type="application/json"
+        )
+        return r, self.set_network
+
+    def test_templated_put_regenerates_and_ignores_submitted_text(self):
+        r, _ = self.put(mode="templated", rules_definition="accept;",
+                        template_config={"enabled": True, "protocols": ["http"]})
+        self.assertEqual(r.status_code, 200, r.content.decode())
+        body = r.json()
+        self.assertIn("dport 80", body["rules_definition"])
+        self.assertIn("sport 80", body["rules_definition"])
+        self.assertEqual(body["mode"], "templated")
+
+    def test_templated_put_with_no_text_is_accepted(self):
+        """The `Required.` guard is custom-mode only (T41)."""
+        r, _ = self.put(mode="templated", template_config={"enabled": True, "protocols": ["ssh"]})
+        self.assertEqual(r.status_code, 200, r.content.decode())
+
+    def test_enabled_false_stores_the_default(self):
+        r, _ = self.put(mode="templated", template_config={"enabled": False})
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("not ethertype 0x0800", r.json()["rules_definition"])
+
+    def test_mode_round_trip_preserves_template_config(self):
+        cfg = {"enabled": True, "protocols": ["http"]}
+        self.put(mode="templated", template_config=cfg)
+        r, _ = self.put(mode="custom", rules_definition="accept;")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["template_config"], cfg)
+        self.assertEqual(r.json()["rules_definition"], "accept;")
+
+    def test_rejects_member_from_another_network(self):
+        r, set_network = self.put(
+            mode="templated",
+            template_config={"enabled": True, "protocols": ["http"],
+                             "excluded_members": ["aabbccddee"]},
+        )
+        self.assertEqual(r.status_code, 400)
+        set_network.assert_not_called()
+
+    def test_rejects_non_hex_member_id(self):
+        r, _ = self.put(
+            mode="templated",
+            template_config={"enabled": True, "protocols": ["http"],
+                             "excluded_members": ["xxxxxxxxxx"]},
+        )
+        self.assertEqual(r.status_code, 400)
+
+    def test_validate_reports_line_and_column(self):
+        r = self.client.post(
+            self.validate_url,
+            data=json.dumps({"mode": "custom", "rules_definition": "accept\n\tztsrc abc\n;\n"}),
+            content_type="application/json",
+        )
+        self.assertEqual(r.status_code, 200)
+        body = r.json()
+        self.assertFalse(body["ok"])
+        self.assertEqual(body["line"], 2)
+        self.assertIsNotNone(body["column"])
+
+    def test_validate_never_writes_or_pushes(self):
+        self.set_network.reset_mock()
+        r = self.client.post(
+            self.validate_url,
+            data=json.dumps({"mode": "custom", "rules_definition": "accept;"}),
+            content_type="application/json",
+        )
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(r.json()["ok"])
+        self.set_network.assert_not_called()
+
+    def test_validate_compiles_the_regenerated_templated_script(self):
+        member = self._member("0f1aacfd68")
+        r = self.client.post(
+            self.validate_url,
+            data=json.dumps({
+                "mode": "templated",
+                "template_config": {"enabled": True, "protocols": ["http"],
+                                    "excluded_members": [member.member_id]},
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(r.status_code, 200)
+        body = r.json()
+        self.assertTrue(body["ok"])
+        self.assertGreater(body["count"], 0)
+
+    def test_validate_403_before_lookup_when_flag_off(self):
+        off = Features.objects.create(name="RulesOff", network_rules=False)
+        with mock.patch.object(Controllers, "save", autospec=True):
+            org_off = Organizations(name="RulesOrgOff", features=off)
+            org_off.save()
+        u = User.objects.create_user(
+            username="roff", email="roff@t.co", password="x", organization=org_off
+        )
+        self.client.force_login(u)
+        r = self.client.post(
+            reverse("app_network_rules_validate", args=["nwid_missing"]),
+            data="{}", content_type="application/json",
+        )
+        self.assertEqual(r.status_code, 403)
+
+    def test_cheatsheet_comes_from_the_compiler_tables(self):
+        body = self.client.get(reverse("app_rules_cheatsheet")).json()
+        self.assertIn("accept", body["actions"])
+        self.assertIn("drop", body["actions"])
+        keywords = {row["keyword"]: row["args"] for row in body["matches"]}
+        # Counts are the compiler's, not a re-listed grammar.
+        self.assertEqual(keywords["iptos"], 2)
+        self.assertEqual(keywords["ztsrc"], 1)
+        self.assertIn("ipv6", body["ethertypes"])
+        self.assertIn("icmp6", body["ip_protocols"])
+        self.assertEqual(body["clauses"], ["and", "not", "or", "xor"])
