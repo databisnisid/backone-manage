@@ -10,6 +10,7 @@ const links = computed(() => {
     [
       { label: "Dashboard", icon: "i-lucide-house", to: "/", onSelect: () => onSelect() },
       { label: "Members", icon: "i-lucide-users", to: "/members", onSelect: () => onSelect() },
+      { label: "MQTT", icon: "i-lucide-activity", to: "/mqtt", onSelect: () => onSelect() },
       { label: "Networks", icon: "i-lucide-network", to: "/networks", onSelect: () => onSelect() },
     ],
   ];

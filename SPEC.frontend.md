@@ -3,6 +3,7 @@
 ## §G Goal
 
 Dedicated Nuxt 4 (Vue 3) SPA frontend. Dashboard, map, telemetry, network views. **CRUD for**: Networks (Routes + Rules), Members (list + detail + Peers + Mqtt telemetry), Controllers, and all Settings tables (Features, Licenses, WebFilters, ZabbixConfigs, MonitorItems/Rules, OperationalTime, HS_Users/Nodes/Preauthkeys, Devices). Separate Docker container, always. Multi-tenant org-scoped. Wagtail admin untouched. Django serves auth + API. Multi-backend white-label: user picks backend from dropdown on login, frontend routes all API calls to that selected backend.
+Telemetry has its own read-only list page `/mqtt` — one row per `Mqtt` record the viewer's org can see, newest first, with a **telemetry freshness** badge (fresh/stale from `Mqtt.updated_at`), never a member-presence claim (V34).
 
 ## §C Constraints
 
@@ -25,6 +26,7 @@ Dedicated Nuxt 4 (Vue 3) SPA frontend. Dashboard, map, telemetry, network views.
 - **CRITICAL — side-effect model `save()` overrides**: `Controllers.save()` calls `Zerotier(uri, token).status()` (real ZT API); `Members.save()` calls `zt.set_member()` + `zt.get_member_peers()`; `NetworkRules.save()` runs Node.js subprocess + `zt.set_network()`; `MemberPeers.save()` calls `zt.get_member_peers()`. `Members.delete()` calls `zt.delete_member()`. Form submissions for these models trigger real external calls — errors surface as `ValidationError`, must return 400 JSON with field-specific messages.
 - **NEW**: `Mqtt` model has org-scoped via `Members` — Mqtt list/filter scoped to org's members only
 - **NEW**: `MemberPeers` has no org FK — only accessible via `Members.peers` FK. Mqtt telemetry read-only from SPA (Mqtt rows auto-created by daemon)
+- **NEW**: SPA `/mqtt` page is read-only and presence-free: the API returns `is_fresh`, the table labels it fresh/stale, and no column/header/badge says "online"/"offline" — the DB snapshot refreshes hourly (`dockerize/cronjobs:12`) while `Members.is_online()` reads live ZeroTier paths, so a presence reading here would contradict `/members` for most live nodes (V34).
 ,- **NEW**: `Licenses` model: `save()` only sets `node_id` from hex. RSA decryption happens in `check_license()` method, called externally (cron, not from save). SPA CRUD must send raw `license_key`/`license_string` strings — do NOT attempt decrypt/encrypt roundtrip. `license_features` is `editable=False` (auto-populated by `check_license()`). `clean()` requires organization FK. Org-scoped via OneToOneField to Organizations.
 ,- **NEW**: `ZabbixConfigs` (name, url, token) — **global model**, NO org FK. `ZabbixNetworks` (name, networks M2M to Networks, config OneToOne to ZabbixConfigs) — also **global model**, no org FK. Token stored plaintext — list endpoint must mask token, detail endpoint full value. Superuser-only access (no org scoping possible). `ZabbixNetworks.config` is OneToOne — each config has one network group.
 - **NEW**: `OperationalTime` has org FK + `clean()` validates start < end per day. Full day-by-day schedule form
@@ -56,6 +58,7 @@ Existing API endpoints (already built):
 - `GET /api/app/me/` — user/org/features/controller info for SPA guard
 - `GET /api/app/members/` — prepare_data-shape list (map + member list)
 - `GET /api/app/members/<member_id>/telemetry/` — latest Mqtt snapshot
+- `GET /api/app/mqtt/` — read-only telemetry list for the `/mqtt` page: org-scoped through `member_qs()`, no query params, capped 200, ordered `-updated_at`; each row carries `member_id`, `name`, `hostname`, `ipaddress`, `release_version`, `uptime`, `updated_at`, `is_fresh` (V34)
 - `GET /api/app/networks/` — org-scoped networks + member_count
 - `GET /api/app/networks/<network_id>/` — single network detail
 - `POST /api/app/networks/` — create network (name, description, ip_allocation)
@@ -129,6 +132,8 @@ Auth handshake: Cross-domain session cookie via `credentials: "include"`. CSRF t
 
 - V32. Routes GET response includes `gateway_member_name`: backend resolves `Members.objects.filter(network=net, ip_address=gateway).first()`. Match → member.name. No match → raw gateway IP string as-is. Null gateway → null. Resolution scoped to same network only (no cross-network lookup).
 - V33. `ip_allocation` (Networks.ip_address_networks) immutable after create: `network_update` PUT rejects a value differing from DB with 400 field error before `full_clean()`; frontend edit modal disables the input. Rationale: CIDR change desyncs existing ZT routes/members.
+- V34. `/mqtt` reports **telemetry freshness, never member presence**: payload field `is_fresh` (elapsed `< ONLINE_STATUS_DELAY`), UI labels "fresh"/"stale". No `is_online` key on telemetry rows — the numeric `is_online` on member rows (`frontend/types/api.ts:34`) keeps its presence meaning. Rationale in SPEC.md V60: hourly DB sync vs live ZeroTier paths, plus the `backone`/`nexus:*` Redis prefix mismatch that makes the Redis telemetry path always miss.
+
 ## §T Tasks
 
 | id | status | task | cites |
@@ -191,6 +196,7 @@ Auth handshake: Cross-domain session cookie via `credentials: "include"`. CSRF t
 | T64 | x | Frontend: route delete — row action button, `confirm()` dialog, `DELETE /routes/<ip_network>/`, remove row | V1,V3,V6 |
 | T65 | x | Backend + Frontend: show `gateway_member_name` in routes GET response — backend resolves gateway IP → member name in same network (match → name, no match → raw IP, null → null); frontend displays in Gateway column | V32 |
 | T66 | x | Backend + Frontend: `ip_allocation` immutability — PUT guard returns 400 field error when value differs from DB; edit modal disables input; regression tests in `app/tests.py` | V33 |
+| T67 | x | Frontend: `/mqtt` page `frontend/pages/mqtt.vue` — member name linking to `/members/<member_id>`, member ID, hostname, IP, release, uptime, freshness badge, updated; client-side search over name/member_id/hostname/IP; nav entry after Members; fetcher in `frontend/utils/api.ts`, row interface with `is_fresh: boolean` in `frontend/types/api.ts`. Verified in `nuxt dev`: 2 seeded rows (1 fresh, 1 stale), search narrowed to 1 of 2, member link `/members/mb-scatter-1` | V34 |
 
 ## §B Bugs
 

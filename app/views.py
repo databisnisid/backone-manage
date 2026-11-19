@@ -12,6 +12,7 @@ from django.http import JsonResponse
 from django.conf import settings
 from django.views.decorators.cache import never_cache
 from django.core.exceptions import ValidationError
+from django.utils import timezone
 from django.db import IntegrityError
 
 from members.models import Members, MemberPeers
@@ -108,6 +109,11 @@ def _member_permissions(user):
         "members_delete": reasons["delete"] is None,
         "reasons": reasons,
     }
+
+
+# V59 cap for the SPA telemetry list. `ponytail:` no server pagination — add
+# paging when >200 members' snapshots matter.
+MQTT_LIST_LIMIT = 200
 
 @login_required
 @never_cache
@@ -2027,4 +2033,45 @@ def network_controller_members(request, network_id):
                 "ipaddress": ",".join(str(ip) for ip in info.get("ipAssignments") or []),
             }
         )
+    return JsonResponse(data, safe=False)
+
+
+@login_required
+@never_cache
+def mqtt_list(request):
+    """Read-only telemetry list for the SPA /mqtt page (SPEC V59, V60).
+    `Mqtt.member_id` is a plain CharField with no FK and no org column, so the
+    scope is resolved through this caller's member set. Newest snapshot first;
+    the page searches in the browser.
+    """
+
+    if request.method != "GET":
+        return JsonResponse({"error": "method not allowed"}, status=405)
+
+    names = {}
+    for member_id, name in member_qs(request).order_by("id").values_list(
+        "member_id", "name"
+    ):
+        names.setdefault(member_id, name)
+
+    now = timezone.now()
+    delay = settings.ONLINE_STATUS_DELAY
+    data = [
+        {
+            "member_id": m.member_id,
+            "name": names.get(m.member_id),
+            "hostname": m.hostname,
+            "ipaddress": m.ipaddress,
+            "release_version": m.release_version,
+            "uptime": m.get_uptime_string(),
+            "updated_at": m.updated_at.isoformat() if m.updated_at else None,
+            # V60: freshness of the DB snapshot, never member presence.
+            "is_fresh": bool(
+                m.updated_at and (now - m.updated_at).total_seconds() < delay
+            ),
+        }
+        for m in Mqtt.objects.filter(member_id__in=names.keys()).order_by(
+            "-updated_at"
+        )[:MQTT_LIST_LIMIT]
+    ]
     return JsonResponse(data, safe=False)

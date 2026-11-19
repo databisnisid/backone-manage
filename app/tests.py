@@ -887,3 +887,114 @@ class RemoteAccessTests(TestCase):
         self.assertEqual(_remote_id(" 60beb40956f7 "), "60beb40956f7")
         self.assertEqual(_remote_id(""), "")
         self.assertEqual(_remote_id(None), "")
+
+
+class MqttListApiTests(TestCase):
+    """SPEC V59, V60: read-only telemetry list, scoped, freshness not presence."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.features = Features.objects.create(name="Telemetry", number_of_member=10)
+        with mock.patch.object(Controllers, "save", autospec=True):
+            cls.org = Organizations(name="TelemetryOrg", features=cls.features)
+            cls.org.save()
+            cls.other = Organizations(name="OtherOrg", features=cls.features)
+            cls.other.save()
+        with mock.patch(
+            "controllers.backend.Zerotier.status", return_value=FAKE_STATUS
+        ):
+            cls.controller = Controllers(
+                name="ctl", uri="http://controller:9993", token="tok"
+            )
+            cls.controller.save()
+        cls.user = User.objects.create_user(
+            username="mq-user", email="m@t.co", password="x", organization=cls.org
+        )
+
+    def setUp(self):
+        from mqtt.models import Mqtt
+
+        with mock.patch.object(
+            Controllers, "save", autospec=True
+        ), mock.patch("networks.models.Zerotier") as zt_cls, mock.patch(
+            "members.models.Zerotier"
+        ) as zt_member:
+            zt = zt_cls.return_value
+            zt.list_networks.return_value = []
+            zt.add_network.return_value = dict(FAKE_NETWORK, nwid="nwid_m")
+            zt.get_network_info.return_value = FAKE_NETWORK
+            zt.set_network.return_value = FAKE_NETWORK
+            zt_member.return_value.set_member.return_value = FAKE_MEMBER
+            zt_member.return_value.get_member_peers.return_value = FAKE_PEERS
+            self.net = Networks(
+                name="TelemetryNet",
+                controller=self.controller,
+                organization=self.org,
+                user=self.user,
+                network_id="nwid_m",
+            )
+            self.net.save()
+            self.member = Members(name="Node A", member_id="node-a", network=self.net)
+            self.member.save()
+
+        # Mqtt.save() takes no kwargs, so build each row before saving.
+        Mqtt(member_id="node-a", hostname="host-a", ipaddress="10.0.0.5").save()
+        # Orphan: no Members row anywhere, so the scope must drop it.
+        Mqtt(member_id="node-orphan", hostname="host-x").save()
+
+    def _rows(self, user=None):
+        self.client.force_login(user or self.user)
+        return self.client.get(reverse("app_mqtt")).json()
+
+    def test_requires_login(self):
+        res = self.client.get(reverse("app_mqtt"))
+        self.assertEqual(res.status_code, 302)
+
+    def test_foreign_org_and_orphan_rows_are_absent(self):
+        from mqtt.models import Mqtt
+
+        with mock.patch.object(
+            Members, "is_online", autospec=True, return_value=True
+        ), mock.patch("members.models.Zerotier") as zt_member:
+            zt_member.return_value.set_member.return_value = FAKE_MEMBER
+            zt_member.return_value.get_member_peers.return_value = FAKE_PEERS
+            foreign = Members(
+                name="Foreign", member_id="node-foreign", network=self.net
+            )
+            foreign.save()
+            # Members.save() derives organization from the network, so move the
+            # row with .update() to keep save() side effects out of the fixture.
+            Members.objects.filter(pk=foreign.pk).update(organization=self.other)
+            Mqtt(member_id="node-foreign", hostname="host-f").save()
+        self.assertEqual([r["member_id"] for r in self._rows()], ["node-a"])
+
+    def test_freshness_uses_elapsed_time_and_has_no_presence_key(self):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        from mqtt.models import Mqtt
+
+        row = self._rows()[0]
+        self.assertTrue(row["is_fresh"])
+        self.assertEqual(row["name"], "Node A")
+        self.assertNotIn("is_online", row)
+
+        # auto_now rewrites updated_at on save(), so staleness needs .update().
+        Mqtt.objects.filter(member_id="node-a").update(
+            updated_at=timezone.now() - timedelta(days=3)
+        )
+        self.assertFalse(self._rows()[0]["is_fresh"])
+
+    def test_whole_day_stale_row_is_not_fresh(self):
+        """V60: elapsed time, never `timedelta.seconds` modulo a day."""
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        from mqtt.models import Mqtt
+
+        Mqtt.objects.filter(member_id="node-a").update(
+            updated_at=timezone.now() - timedelta(days=1, seconds=60)
+        )
+        self.assertFalse(self._rows()[0]["is_fresh"])

@@ -407,3 +407,16 @@ export interface ControllerMemberOption {
   authorized: boolean;
   ipaddress: string;
 }
+
+// -- MQTT telemetry list (SPEC §I, V59/V60) --
+export interface MqttTelemetryRow {
+  member_id: string;
+  name: string | null;
+  hostname: string | null;
+  ipaddress: string | null;
+  release_version: string | null;
+  uptime: string;
+  updated_at: string | null;
+  /** Freshness of the stored snapshot, never member presence (V60). */
+  is_fresh: boolean;
+}

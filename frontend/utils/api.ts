@@ -8,7 +8,7 @@ export class ApiError extends Error {
 
 import { useBackendStore } from "~/stores/backend";
 import type { Controller, WebFilter, WebFilterOrg, WebFilterMember, ZabbixConfig, MonitorRule, MonitorItem, HSUser, HSNode, HSPreauthkey, LicenseItem } from "~/types/api";
-import type { Route, NetworkDetail, AccessLogs, MemberWritable, ControllerMemberOption } from "~/types/api";
+import type { Route, NetworkDetail, AccessLogs, MemberWritable, ControllerMemberOption, MqttTelemetryRow } from "~/types/api";
 
 // csrftoken cookie lives on the backend domain — invisible to this cross-origin
 // CSRF token: read from X-CSRFToken header on any backend response.
@@ -288,6 +288,11 @@ export function fetchOrganizationsDevices(): Promise<OrgWithDevices[]> {
 // -- Access history --
 export function fetchAccessLogs(): Promise<AccessLogs> {
   return api<AccessLogs>("/api/app/access-logs/");
+}
+
+// SPEC V59: telemetry rows scoped by the backend; no query params.
+export function fetchMqttRows(): Promise<MqttTelemetryRow[]> {
+  return api<MqttTelemetryRow[]>("/api/app/mqtt/");
 }
 
 // ── Member writes (SPEC §C) ──
