@@ -998,3 +998,96 @@ class MqttListApiTests(TestCase):
             updated_at=timezone.now() - timedelta(days=1, seconds=60)
         )
         self.assertFalse(self._rows()[0]["is_fresh"])
+
+
+class NetworkRulesFeatureGateTests(TestCase):
+    """§C: `Features.network_rules` gates the rule set; superuser bypasses it."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.off = Features.objects.create(name="Off", network_rules=False)
+        cls.on = Features.objects.create(name="On", network_rules=True)
+
+        def make_org(name, features):
+            with mock.patch.object(Controllers, "save", autospec=True):
+                org = Organizations(name=name, features=features)
+                org.save()
+            return org
+
+        cls.org_off = make_org("OrgOff", cls.off)
+        cls.org_on = make_org("OrgOn", cls.on)
+
+        with mock.patch(
+            "controllers.backend.Zerotier.status", return_value=FAKE_STATUS
+        ):
+            cls.controller = Controllers(
+                name="ctl", uri="http://controller:9993", token="tok"
+            )
+            cls.controller.save()
+
+        cls.u_off = User.objects.create_user(
+            username="uoff", email="off@t.co", password="x", organization=cls.org_off
+        )
+        cls.u_on = User.objects.create_user(
+            username="uon", email="on@t.co", password="x", organization=cls.org_on
+        )
+        cls.root = User.objects.create_superuser(
+            username="root2", email="root2@t.co", password="x", organization=cls.org_off
+        )
+
+    def make_net(self, name, org, owner):
+        """Create a network; the post_save signal makes its rule set, so stub the
+        Node compile + controller push the rule set's save() would perform."""
+        with mock.patch.object(
+            Controllers, "save", autospec=True
+        ), mock.patch(
+            "networks.models.Zerotier"
+        ) as zt_cls, mock.patch(
+            "networks.models.subprocess.run"
+        ) as run:
+            zt = zt_cls.return_value
+            zt.list_networks.return_value = []
+            zt.add_network.return_value = dict(FAKE_NETWORK, nwid=f"nwid_{name}")
+            zt.get_network_info.return_value = FAKE_NETWORK
+            zt.set_network.return_value = FAKE_NETWORK
+            run.return_value = mock.Mock(stdout=b'{"config": {"rules": []}}')
+            net = Networks(
+                name=name,
+                controller=self.controller,
+                organization=org,
+                user=owner,
+                network_id=f"nwid_{name}",
+            )
+            net.save()
+            return net
+
+    def test_feature_off_returns_403_without_leaking_existence(self):
+        self.make_net("Off", self.org_off, self.u_off)
+        self.client.force_login(self.u_off)
+        r = self.client.get(reverse("app_network_rules", args=["nwid_Off"]))
+        self.assertEqual(r.status_code, 403)
+        self.assertEqual(r.json()["rule"], "feature_network_rules")
+        # Same answer for a network_id that does not exist: no existence leak.
+        r = self.client.get(reverse("app_network_rules", args=["nwid_missing"]))
+        self.assertEqual(r.status_code, 403)
+
+    def test_feature_on_returns_rule_set(self):
+        self.make_net("On", self.org_on, self.u_on)
+        self.client.force_login(self.u_on)
+        r = self.client.get(reverse("app_network_rules", args=["nwid_On"]))
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["network_id"], "nwid_On")
+
+    def test_superuser_bypasses_the_feature_flag(self):
+        self.make_net("Off", self.org_off, self.u_off)
+        self.client.force_login(self.root)
+        r = self.client.get(reverse("app_network_rules", args=["nwid_Off"]))
+        self.assertEqual(r.status_code, 200)
+
+    def test_me_reports_effective_network_rules(self):
+        self.client.force_login(self.u_off)
+        self.assertFalse(self.client.get(reverse("app_me")).json()["features"]["network_rules"])
+        self.client.force_login(self.u_on)
+        self.assertTrue(self.client.get(reverse("app_me")).json()["features"]["network_rules"])
+        self.client.force_login(self.root)
+        self.assertTrue(self.client.get(reverse("app_me")).json()["features"]["network_rules"])

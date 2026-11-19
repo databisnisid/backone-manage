@@ -8,7 +8,11 @@ export interface MeResponse {
     is_no_org: boolean | null;
   };
   is_superuser: boolean;
-  features: { is_2fa: boolean; is_mailauth_no_password: boolean };
+  features: {
+    is_2fa: boolean;
+    is_mailauth_no_password: boolean;
+    network_rules: boolean;
+  };
   permissions: MemberPermissions;
 }
 
@@ -173,6 +177,15 @@ export interface NetworkDetail {
   ip_allocation: string;
   member_count: number;
   controller_name: string | null;
+}
+
+// One rule set per network (`NetworkRules` is OneToOne with `Networks`).
+export interface NetworkRules {
+  id: number;
+  name: string;
+  rules_definition: string;
+  is_block_rule: boolean;
+  network_id: string;
 }
 
 

@@ -111,6 +111,15 @@ def _member_permissions(user):
     }
 
 
+def _can_edit_network_rules(user):
+    """§C: superuser bypasses the org flag, mirroring the ssh/web precedent."""
+    if user.is_superuser:
+        return True
+    org = user.organization
+    features = org.features if org else None
+    return bool(features and features.network_rules)
+
+
 # V59 cap for the SPA telemetry list. `ponytail:` no server pagination — add
 # paging when >200 members' snapshots matter.
 MQTT_LIST_LIMIT = 200
@@ -137,6 +146,7 @@ def me(request):
             "is_mailauth_no_password": getattr(
                 settings, "IS_MAILAUTH_NO_PASSWORD", False
             ),
+            "network_rules": _can_edit_network_rules(user),
         },
         "permissions": _member_permissions(user),
     }
@@ -644,6 +654,15 @@ def network_update(request, network_id):
 @never_cache
 def network_rules(request, network_id):
     """GET/PUT NetworkRules for a network (OneToOne — single rule set per network)."""
+    # Gate first: a denied caller must not learn whether a rule set exists.
+    if not _can_edit_network_rules(request.user):
+        return JsonResponse(
+            {
+                "error": "Network rules are not enabled for this organization.",
+                "rule": "feature_network_rules",
+            },
+            status=403,
+        )
     net = network_qs(request).filter(network_id=network_id).first()
     if not net:
         return JsonResponse({"error": "network not found"}, status=404)

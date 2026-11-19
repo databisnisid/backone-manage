@@ -8,8 +8,7 @@ export class ApiError extends Error {
 
 import { useBackendStore } from "~/stores/backend";
 import type { Controller, WebFilter, WebFilterOrg, WebFilterMember, ZabbixConfig, MonitorRule, MonitorItem, HSUser, HSNode, HSPreauthkey, LicenseItem } from "~/types/api";
-import type { Route, NetworkDetail, AccessLogs, MemberWritable, ControllerMemberOption, MqttTelemetryRow } from "~/types/api";
-
+import type { Route, NetworkDetail, NetworkRules, AccessLogs, MemberWritable, ControllerMemberOption, MqttTelemetryRow } from "~/types/api";
 // csrftoken cookie lives on the backend domain — invisible to this cross-origin
 // CSRF token: read from X-CSRFToken header on any backend response.
 // The backend middleware sets this header on every response, so the SPA
@@ -128,6 +127,20 @@ export function deleteRoute(networkId: string, ipNetwork: string): Promise<{ ok:
 
 export function fetchNetworkDetail(networkId: string): Promise<NetworkDetail> {
   return api<NetworkDetail>(`/api/app/networks/${networkId}/`);
+}
+
+export function fetchNetworkRules(networkId: string): Promise<NetworkRules> {
+  return api<NetworkRules>(`/api/app/networks/${networkId}/rules/`);
+}
+
+export function updateNetworkRules(
+  networkId: string,
+  data: { name: string; rules_definition: string; is_block_rule: boolean },
+): Promise<NetworkRules> {
+  return api<NetworkRules>(`/api/app/networks/${networkId}/rules/`, {
+    method: "PUT",
+    body: JSON.stringify(data),
+  });
 }
 
 export function createNetwork(data: { name: string; description?: string; ip_allocation?: string }): Promise<NetworkDetail> {
