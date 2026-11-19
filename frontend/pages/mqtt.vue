@@ -37,16 +37,11 @@
               <tr
                 v-for="r in visible"
                 :key="r.member_id"
-                class="border-b border-default last:border-0 hover:bg-(--ui-bg-elevated)"
+                class="cursor-pointer border-b border-default last:border-0 hover:bg-(--ui-bg-elevated)"
+                @click="navigateToMember(r.member_id)"
               >
                 <td class="px-4 py-3 font-medium">
-                  <NuxtLink
-                    v-if="r.name"
-                    :to="`/members/${encodeURIComponent(r.member_id)}`"
-                    class="hover:underline"
-                  >
-                    {{ r.name }}
-                  </NuxtLink>
+                  <span v-if="r.name">{{ r.name }}</span>
                   <span v-else class="text-(--ui-text-dimmed)">—</span>
                 </td>
                 <td class="px-4 py-3 font-mono text-xs text-(--ui-text-dimmed)">{{ r.member_id }}</td>
@@ -105,5 +100,9 @@ const visible = computed<MqttTelemetryRow[]>(() => {
 
 function fmt(value: string | null) {
   return value ? new Date(value).toLocaleString() : "—";
+}
+
+function navigateToMember(id: string) {
+  navigateTo(`/members/${encodeURIComponent(id)}`);
 }
 </script>
