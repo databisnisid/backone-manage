@@ -1620,3 +1620,208 @@ class MonitorMenuApiTests(TestCase):
         self.assertEqual(
             data["history"][0]["end_at"][:10], solved.end_at.date().isoformat()
         )
+
+
+PNG_BYTES = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAAEElEQVR4nGP8zwAFTDAGAwATKQED8NgHhAAAAABJRU5ErkJggg=="
+)
+ICO_BYTES = base64.b64decode(
+    "AAABAAEAEBAAAAAAIABRAAAAFgAAAIlQTkcNChoKAAAADUlIRFIAAAAQAAAAEAgCAAAAkJFoNgAAABhJREFUeJxjZPjPQBJgIk35qIZRDUNJAwA/LwEfcw0WywAAAABJRU5ErkJggg=="
+)
+
+
+class OrganizationApiTests(TestCase):
+    """§V80-V85: superuser-only org / group-org / site writes."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.features = Features.objects.create(name="Tier", number_of_member=10)
+        cls.org = cls.make_org("Org A")
+        cls.org_no = cls.make_org("No Org", is_no_org=True)
+        cls.admin = User.objects.create_superuser("root", "r@t.co", "x")
+        cls.user = User.objects.create_user(
+            "plain", "p@t.co", "x", organization=cls.org,
+        )
+
+    @classmethod
+    def make_org(cls, name, **kwargs):
+        # `Organizations.save()` takes no `force_insert`, so `objects.create()` raises.
+        org = Organizations(name=name, features=cls.features, **kwargs)
+        org.save()
+        return org
+
+    def _json(self, method, url, body=None, user=None):
+        self.client.force_login(user or self.admin)
+        return getattr(self.client, method)(
+            url, json.dumps(body or {}), content_type="application/json",
+        )
+
+    def test_non_superuser_forbidden_every_method(self):
+        urls = [
+            ("get", reverse("app_organizations_devices")),
+            ("post", reverse("app_organizations_devices")),
+            ("get", reverse("app_organizations_detail", args=[self.org.id])),
+            ("patch", reverse("app_organizations_detail", args=[self.org.id])),
+            ("delete", reverse("app_organizations_detail", args=[self.org.id])),
+            ("post", reverse("app_organizations_image", args=[self.org.id, "logo"])),
+            ("delete", reverse("app_organizations_image", args=[self.org.id, "logo"])),
+            ("get", reverse("app_group_organizations")),
+            ("post", reverse("app_group_organizations")),
+            ("get", reverse("app_group_organizations_detail", args=[1])),
+            ("delete", reverse("app_group_organizations_detail", args=[1])),
+            ("get", reverse("app_sites")),
+            ("post", reverse("app_sites")),
+        ]
+        for method, url in urls:
+            with self.subTest(method=method, url=url):
+                self.client.force_login(self.user)
+                self.assertEqual(getattr(self.client, method)(url).status_code, 403)
+
+    def test_list_payload_shape(self):
+        self.client.force_login(self.admin)
+        row = self.client.get(reverse("app_organizations_devices")).json()[0]
+        self.assertEqual(
+            set(row),
+            {"id", "name", "uuid", "is_no_org", "controller", "features", "site",
+             "logo", "logo_dashboard", "favicon", "devices"},
+        )
+        self.assertEqual(row["features"]["id"], self.features.id)
+
+    def test_create_requires_features_and_unique_name(self):
+        url = reverse("app_organizations_devices")
+        self.assertEqual(self._json("post", url, {"name": "X"}).status_code, 400)
+        self.assertEqual(
+            self._json("post", url, {"name": "X", "features": 999}).status_code, 400,
+        )
+        self.assertEqual(
+            self._json("post", url, {"name": "Org A", "features": self.features.id}).status_code,
+            400,
+        )
+        r = self._json("post", url, {"name": "Org B", "features": self.features.id})
+        self.assertEqual(r.status_code, 201)
+        self.assertEqual(r.json()["features"]["id"], self.features.id)
+
+    def test_patch_ignores_unknown_keys(self):
+        url = reverse("app_organizations_detail", args=[self.org.id])
+        r = self._json("patch", url, {"uuid": "00000000-0000-0000-0000-000000000000",
+                                      "created_at": "1999-01-01T00:00:00Z"})
+        self.assertEqual(r.status_code, 200)
+        self.org.refresh_from_db()
+        self.assertNotEqual(str(self.org.uuid), "00000000-0000-0000-0000-000000000000")
+        self.assertNotEqual(self.org.created_at.year, 1999)
+
+    def test_delete_blocked_by_reference_then_allowed(self):
+        from accounts.models import Devices
+
+        org = self.make_org("Solo")
+        Devices.objects.create(organization=org, name="d", device_id="dev-1")
+        url = reverse("app_organizations_detail", args=[org.id])
+        r = self._json("delete", url)
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(r.json()["references"], {"accounts.Devices.organization": 1})
+        Devices.objects.all().delete()
+        self.assertEqual(self._json("delete", url).status_code, 200)
+        self.assertFalse(Organizations.objects.filter(id=org.id).exists())
+
+    def test_delete_blocked_by_group_membership(self):
+        from accounts.models import GroupOrganizations
+
+        org = self.make_org("Member")
+        group = GroupOrganizations.objects.create(name="G", main_org=self.org_no)
+        group.member_org.add(org)
+        group.save()  # ParentalManyToManyField flushes the through table on save()
+        r = self._json("delete", reverse("app_organizations_detail", args=[org.id]))
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(r.json()["references"], {"accounts.GroupOrganizations.member_org": 1})
+
+    @override_settings(MEDIA_ROOT="/tmp/opencode/org-media-test")
+    def test_image_upload_rules(self):
+        from wagtail.images import get_image_model
+
+        url = reverse("app_organizations_image", args=[self.org.id, "logo"])
+        self.client.force_login(self.admin)
+        self.assertEqual(
+            self.client.post(url, {"file": SimpleUploadedFile("x.svg", b"<svg/>")}).status_code,
+            400,
+        )
+        big = SimpleUploadedFile("x.png", b"0" * (2 * 1024 * 1024 + 1))
+        self.assertEqual(self.client.post(url, {"file": big}).status_code, 400)
+        self.assertEqual(
+            self.client.post(
+                reverse("app_organizations_image", args=[self.org.id, "bogus"]),
+                {"file": SimpleUploadedFile("x.png", PNG_BYTES)},
+            ).status_code,
+            404,
+        )
+        r = self.client.post(url, {"file": SimpleUploadedFile("x.png", PNG_BYTES)})
+        self.assertEqual(r.status_code, 201)
+        image_id = r.json()["id"]
+        self.org.refresh_from_db()
+        self.assertEqual(self.org.logo_id, image_id)
+
+        self.assertEqual(self.client.delete(url).status_code, 200)
+        self.org.refresh_from_db()
+        self.assertIsNone(self.org.logo_id)
+        self.assertTrue(get_image_model().objects.filter(id=image_id).exists())
+
+    def test_ico_accepted(self):
+        url = reverse("app_organizations_image", args=[self.org.id, "favicon"])
+        self.client.force_login(self.admin)
+        r = self.client.post(url, {"file": SimpleUploadedFile("f.ico", ICO_BYTES)})
+        self.assertEqual(r.status_code, 201)
+
+    def test_group_org_validation(self):
+        from accounts.models import GroupOrganizations
+
+        url = reverse("app_group_organizations")
+        ok = {"name": "G", "main_org": self.org.id, "member_org": []}
+        self.assertEqual(
+            self._json("post", url, {**ok, "main_org": self.org_no.id}).status_code, 400,
+        )
+        self.assertEqual(self._json("post", url, ok).status_code, 201)
+        # duplicate main_org
+        self.assertEqual(
+            self._json("post", url, {**ok, "name": "G2"}).status_code, 400,
+        )
+        # member_org containing its own main_org
+        other = self.make_org("Other")
+        r = self._json("post", url, {
+            "name": "G3", "main_org": other.id, "member_org": [other.id],
+        })
+        self.assertEqual(r.status_code, 400)
+        # is_no_org member rejected
+        r = self._json("post", url, {
+            "name": "G4", "main_org": other.id, "member_org": [self.org_no.id],
+        })
+        self.assertEqual(r.status_code, 400)
+        group = GroupOrganizations.objects.get(name="G")
+        self.assertEqual(group.main_org_id, self.org.id)
+
+    def test_group_org_members_round_trip(self):
+        other = self.make_org("Other")
+        r = self._json("post", reverse("app_group_organizations"), {
+            "name": "G", "main_org": self.org.id, "member_org": [other.id],
+        })
+        self.assertEqual(r.status_code, 201)
+        self.assertEqual([m["id"] for m in r.json()["member_org"]], [other.id])
+        detail = reverse("app_group_organizations_detail", args=[r.json()["id"]])
+        r = self._json("patch", detail, {"member_org": []})
+        self.assertEqual(r.json()["member_org"], [])
+
+    def test_site_create_uniqueness_and_page(self):
+        from wagtail.models import Page, Site
+
+        url = reverse("app_sites")
+        body = {"hostname": "Example.COM", "port": 80, "site_name": "Example"}
+        r = self._json("post", url, body)
+        self.assertEqual(r.status_code, 201)
+        site = Site.objects.get(id=r.json()["id"])
+        self.assertEqual(site.hostname, "example.com")
+        self.assertFalse(site.is_default_site)
+        self.assertEqual(site.root_page.get_parent(), Page.get_first_root_node())
+
+        self.assertEqual(self._json("post", url, body).status_code, 400)
+        self.assertEqual(
+            self._json("post", url, {**body, "hostname": "example.com"}).status_code, 400,
+        )
+        self.assertEqual(self._json("post", url, {**body, "port": 8080}).status_code, 201)

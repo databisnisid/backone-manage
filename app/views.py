@@ -15,7 +15,9 @@ from django.conf import settings
 from django.views.decorators.cache import never_cache
 from django.core.exceptions import ValidationError
 from django.utils import timezone
-from django.db import IntegrityError
+from django.db import IntegrityError, transaction
+from django.db.models.deletion import ProtectedError, RestrictedError
+from django.utils.text import slugify
 
 from members.models import Members, MemberPeers
 from members.views import prepare_data
@@ -34,7 +36,9 @@ from networks.rules_template import (
 )
 from mqtt.models import Mqtt
 from monitor.models import MonitorRules, MonitorItems, OperationalTime
-from accounts.models import Features, Organizations, Devices
+from accounts.models import Features, Organizations, Devices, GroupOrganizations
+from wagtail.images import get_image_model
+from wagtail.models import Page, Site
 from webfilters.models import WebFilters, WebFiltersOrg, WebFiltersMembers
 from zabbix.models import ZabbixConfigs
 from licenses.models import Licenses
@@ -1977,20 +1981,37 @@ def features_detail(request, feature_id):
     return JsonResponse({"error": "method not allowed"}, status=405)
 
 
-@login_required
-@never_cache
-def organizations_devices(request):
-    """Superuser-only organizations list with nested devices — spec line 34:
-    no separate /api/app/devices/ endpoint; devices accessed via organizations."""
-    if not request.user.is_superuser:
-        return JsonResponse({"error": "forbidden"}, status=403)
-    if request.method != "GET":
-        return JsonResponse({"error": "method not allowed"}, status=405)
-    orgs = Organizations.objects.all().order_by("name").prefetch_related("devices")
-    data = [{
+ORG_IMAGE_FIELDS = ("logo", "logo_dashboard", "favicon")
+ORG_IMAGE_EXTENSIONS = ("png", "jpg", "jpeg", "gif", "webp", "ico")
+MAX_ORG_IMAGE_UPLOAD = 2 * 1024 * 1024
+
+
+def _org_image_json(img):
+    return None if img is None else {"id": img.id, "url": img.file.url}
+
+
+def _org_json(o):
+    return {
         "id": o.id,
         "name": o.name,
         "uuid": str(o.uuid),
+        "is_no_org": o.is_no_org,
+        "controller": (
+            {"id": o.controller_id, "name": o.controller.name}
+            if o.controller_id else None
+        ),
+        "features": (
+            {"id": o.features_id, "name": o.features.name}
+            if o.features_id else None
+        ),
+        "site": (
+            {"id": o.site_id, "hostname": o.site.hostname, "port": o.site.port,
+             "site_name": o.site.site_name}
+            if o.site_id else None
+        ),
+        "logo": _org_image_json(o.logo),
+        "logo_dashboard": _org_image_json(o.logo_dashboard),
+        "favicon": _org_image_json(o.favicon),
         "devices": [{
             "id": d.id,
             "name": d.name,
@@ -1999,8 +2020,383 @@ def organizations_devices(request):
             "created_at": d.created_at.isoformat() if d.created_at else None,
             "updated_at": d.updated_at.isoformat() if d.updated_at else None,
         } for d in o.devices.all()],
-    } for o in orgs]
-    return JsonResponse(data, safe=False)
+    }
+
+
+def _org_qs():
+    return Organizations.objects.select_related(
+        "controller", "features", "site", "logo", "logo_dashboard", "favicon",
+    ).prefetch_related("devices").order_by("name")
+
+
+def _org_reference_counts(o):
+    """Every relation pointing at `o`, counted (SPEC §V81).
+
+    Walked from `_meta.related_objects`, never a hand list: a new FK added to
+    Organizations must start blocking deletes without anyone remembering this.
+    """
+    counts = {}
+    for rel in o._meta.related_objects:
+        if rel.many_to_many:
+            n = getattr(o, rel.get_accessor_name()).count()
+        else:
+            n = rel.related_model._default_manager.filter(
+                **{rel.field.name: o},
+            ).count()
+        if n:
+            counts[f"{rel.related_model._meta.label}.{rel.field.name}"] = n
+    return counts
+
+
+def _apply_org_body(o, body, creating):
+    """Set editable Organizations fields. Returns error dict or None."""
+    err = {}
+    if "name" in body or creating:
+        name = body.get("name")
+        if not isinstance(name, str) or not name.strip():
+            err["name"] = ["Required."]
+        else:
+            o.name = name.strip()
+    if "is_no_org" in body:
+        if not isinstance(body["is_no_org"], bool):
+            err["is_no_org"] = ["Must be boolean."]
+        else:
+            o.is_no_org = body["is_no_org"]
+    # V81-hardening: `Organizations.save()` silently falls back to Features id 1,
+    # so an absent/unknown tier would hand out an entitlement nobody picked.
+    if "features" in body or creating:
+        v = body.get("features")
+        if isinstance(v, bool) or not isinstance(v, int):
+            err["features"] = ["Required integer."]
+        elif not Features.objects.filter(id=v).exists():
+            err["features"] = ["Unknown features."]
+        else:
+            o.features_id = v
+    if "controller" in body:
+        v = body["controller"]
+        if v is None:
+            o.controller_id = None
+        elif isinstance(v, bool) or not isinstance(v, int):
+            err["controller"] = ["Must be an integer or null."]
+        elif not Controllers.objects.filter(id=v).exists():
+            err["controller"] = ["Unknown controller."]
+        else:
+            o.controller_id = v
+    if "site" in body:
+        v = body["site"]
+        if v is None:
+            o.site_id = None
+        elif isinstance(v, bool) or not isinstance(v, int):
+            err["site"] = ["Must be an integer or null."]
+        else:
+            site = Site.objects.filter(id=v).first()
+            if site is None:
+                err["site"] = ["Unknown site."]
+            elif site.is_default_site:
+                err["site"] = ["Default site cannot be bound."]
+            elif Organizations.objects.filter(site=site).exclude(pk=o.pk).exists():
+                err["site"] = ["Site already bound to another organization."]
+            else:
+                o.site_id = v
+    return err or None
+
+
+@login_required
+@never_cache
+def organizations_devices(request):
+    """Superuser-only organizations list (with devices) and create (§V80)."""
+    if not request.user.is_superuser:
+        return JsonResponse({"error": "forbidden"}, status=403)
+    if request.method == "GET":
+        return JsonResponse([_org_json(o) for o in _org_qs()], safe=False)
+    if request.method != "POST":
+        return JsonResponse({"error": "method not allowed"}, status=405)
+    body = _json_body(request)
+    if body is None:
+        return JsonResponse({"error": "invalid JSON"}, status=400)
+    o = Organizations()
+    err = _apply_org_body(o, body, creating=True)
+    if err:
+        return JsonResponse({"error": err}, status=400)
+    try:
+        with transaction.atomic():  # savepoint: duplicate name must not poison the tx
+            o.save()
+    except IntegrityError:
+        return JsonResponse({"error": {"name": ["Already exists."]}}, status=400)
+    return JsonResponse(_org_json(_org_qs().get(pk=o.pk)), status=201)
+
+
+@login_required
+@never_cache
+def organizations_detail(request, org_id):
+    """Superuser-only organization detail/update/delete (§V80, §V81)."""
+    if not request.user.is_superuser:
+        return JsonResponse({"error": "forbidden"}, status=403)
+    o = Organizations.objects.filter(id=org_id).first()
+    if o is None:
+        return JsonResponse({"error": "not found"}, status=404)
+    if request.method == "GET":
+        return JsonResponse(_org_json(_org_qs().get(pk=o.pk)))
+    if request.method == "DELETE":
+        counts = _org_reference_counts(o)
+        if counts:
+            return JsonResponse({"error": "referenced", "references": counts}, status=400)
+        try:
+            o.delete()
+        except (ProtectedError, RestrictedError):
+            return JsonResponse({"error": "referenced"}, status=400)
+        return JsonResponse({"deleted": org_id})
+    if request.method in ("PATCH", "PUT"):
+        body = _json_body(request)
+        if body is None:
+            return JsonResponse({"error": "invalid JSON"}, status=400)
+        err = _apply_org_body(o, body, creating=False)
+        if err:
+            return JsonResponse({"error": err}, status=400)
+        try:
+            with transaction.atomic():  # savepoint: rename collision must not poison the tx
+                o.save()
+        except IntegrityError:
+            return JsonResponse({"error": {"name": ["Already exists."]}}, status=400)
+        return JsonResponse(_org_json(_org_qs().get(pk=o.pk)))
+    return JsonResponse({"error": "method not allowed"}, status=405)
+
+
+@login_required
+@never_cache
+def organizations_image(request, org_id, field):
+    """Superuser-only brand-image set/clear (§V84).
+
+    Extension whitelist lives here, not in Wagtail: `Image.file` carries no
+    validator, so `full_clean()` accepts an `<svg><script>` payload, and
+    `/media/` is same-origin.
+    """
+    if not request.user.is_superuser:
+        return JsonResponse({"error": "forbidden"}, status=403)
+    if field not in ORG_IMAGE_FIELDS:
+        return JsonResponse({"error": "not found"}, status=404)
+    o = Organizations.objects.filter(id=org_id).first()
+    if o is None:
+        return JsonResponse({"error": "not found"}, status=404)
+    if request.method == "DELETE":
+        setattr(o, field, None)
+        o.save()
+        return JsonResponse({"ok": True})
+    if request.method != "POST":
+        return JsonResponse({"error": "method not allowed"}, status=405)
+    upload = request.FILES.get("file")
+    if upload is None:
+        return JsonResponse({"error": {"file": ["Required."]}}, status=400)
+    ext = upload.name.rsplit(".", 1)[-1].lower() if "." in upload.name else ""
+    if ext not in ORG_IMAGE_EXTENSIONS:
+        return JsonResponse(
+            {"error": {"file": [f"Extension must be one of {', '.join(ORG_IMAGE_EXTENSIONS)}."]}},
+            status=400,
+        )
+    if upload.size > MAX_ORG_IMAGE_UPLOAD:
+        return JsonResponse({"error": {"file": ["Must be 2 MB or smaller."]}}, status=400)
+    image = get_image_model()(
+        title=f"{o.name} {field}"[:255], file=upload, uploaded_by_user=request.user,
+    )
+    image.save()
+    setattr(o, field, image)
+    o.save()
+    return JsonResponse(_org_image_json(image), status=201)
+
+
+def _group_save(g, members):
+    """Persist `g` plus any requested `member_org` change.
+
+    `ParentalManyToManyField` flushes its M2M rows on `save()`, not on `set()`:
+    `set()` alone writes nothing to the through table.
+    """
+    g.save()
+    if members is not None:
+        g.member_org.set(members)
+        g.save()
+
+
+def _group_org_json(g):
+    return {
+        "id": g.id,
+        "name": g.name,
+        "main_org": {"id": g.main_org_id, "name": g.main_org.name},
+        "member_org": [{"id": m.id, "name": m.name} for m in g.member_org.all()],
+    }
+
+
+def _apply_group_body(g, body, creating):
+    """Validate a group write. Returns `(error dict or None, member orgs or None)`.
+
+    `limit_choices_to` on `main_org`/`member_org` only filters admin forms, so
+    `is_no_org` and self-membership are re-checked here (§V83).
+    """
+    err = {}
+    if "name" in body or creating:
+        name = body.get("name")
+        if not isinstance(name, str) or not name.strip():
+            err["name"] = ["Required."]
+        else:
+            g.name = name.strip()
+    main_id = body.get("main_org")
+    if "main_org" in body or creating:
+        if isinstance(main_id, bool) or not isinstance(main_id, int):
+            err["main_org"] = ["Required integer."]
+        else:
+            org = Organizations.objects.filter(id=main_id).first()
+            if org is None:
+                err["main_org"] = ["Unknown organization."]
+            elif org.is_no_org:
+                err["main_org"] = ["Organization is not selectable."]
+            elif GroupOrganizations.objects.filter(main_org_id=main_id).exclude(pk=g.pk).exists():
+                err["main_org"] = ["Organization already has a group."]
+            else:
+                g.main_org_id = main_id
+    members = None
+    if "member_org" in body:
+        raw = body["member_org"]
+        if not isinstance(raw, list) or any(
+            isinstance(x, bool) or not isinstance(x, int) for x in raw
+        ):
+            err["member_org"] = ["Must be a list of integers."]
+        else:
+            orgs = list(Organizations.objects.filter(id__in=raw))
+            missing = set(raw) - {m.id for m in orgs}
+            if missing:
+                err["member_org"] = [f"Unknown organizations: {sorted(missing)}."]
+            elif any(m.is_no_org for m in orgs):
+                err["member_org"] = ["Organization is not selectable."]
+            elif isinstance(main_id, int) and main_id in raw:
+                err["member_org"] = ["Main organization cannot also be a member."]
+            else:
+                members = orgs
+    return err or None, members
+
+
+@login_required
+@never_cache
+def group_organizations(request):
+    """Superuser-only Group Organization list + create (§V80, §V82, §V83)."""
+    if not request.user.is_superuser:
+        return JsonResponse({"error": "forbidden"}, status=403)
+    if request.method == "GET":
+        rows = GroupOrganizations.objects.select_related("main_org").prefetch_related(
+            "member_org",
+        ).order_by("name")
+        return JsonResponse([_group_org_json(g) for g in rows], safe=False)
+    if request.method != "POST":
+        return JsonResponse({"error": "method not allowed"}, status=405)
+    body = _json_body(request)
+    if body is None:
+        return JsonResponse({"error": "invalid JSON"}, status=400)
+    g = GroupOrganizations()
+    err, members = _apply_group_body(g, body, creating=True)
+    if err:
+        return JsonResponse({"error": err}, status=400)
+    try:
+        with transaction.atomic():
+            _group_save(g, members)
+    except IntegrityError:
+        return JsonResponse(
+            {"error": {"name": ["Already exists."], "main_org": ["Organization already has a group."]}},
+            status=400,
+        )
+    g.refresh_from_db()
+    return JsonResponse(_group_org_json(g), status=201)
+
+
+@login_required
+@never_cache
+def group_organizations_detail(request, group_id):
+    """Superuser-only Group Organization detail/update/delete (§V80)."""
+    if not request.user.is_superuser:
+        return JsonResponse({"error": "forbidden"}, status=403)
+    g = GroupOrganizations.objects.filter(id=group_id).first()
+    if g is None:
+        return JsonResponse({"error": "not found"}, status=404)
+    if request.method == "GET":
+        return JsonResponse(_group_org_json(g))
+    if request.method == "DELETE":
+        g.delete()
+        return JsonResponse({"deleted": group_id})
+    if request.method in ("PATCH", "PUT"):
+        # PUT and PATCH both partial: the SPA sends only what it changed.
+        body = _json_body(request)
+        if body is None:
+            return JsonResponse({"error": "invalid JSON"}, status=400)
+        err, members = _apply_group_body(g, body, creating=False)
+        if err:
+            return JsonResponse({"error": err}, status=400)
+        try:
+            with transaction.atomic():
+                _group_save(g, members)
+        except IntegrityError:
+            return JsonResponse(
+                {"error": {"name": ["Already exists."], "main_org": ["Organization already has a group."]}},
+                status=400,
+            )
+        g.refresh_from_db()
+        return JsonResponse(_group_org_json(g))
+    return JsonResponse({"error": "method not allowed"}, status=405)
+
+
+def _site_json(s):
+    return {
+        "id": s.id,
+        "hostname": s.hostname,
+        "port": s.port,
+        "site_name": s.site_name,
+        "is_default_site": s.is_default_site,
+        "bound_org": Organizations.objects.filter(site=s).values_list("id", flat=True).first(),
+    }
+
+
+@login_required
+@never_cache
+def sites(request):
+    """Superuser-only Site picker list + create (§V85)."""
+    if not request.user.is_superuser:
+        return JsonResponse({"error": "forbidden"}, status=403)
+    if request.method == "GET":
+        return JsonResponse(
+            [_site_json(s) for s in Site.objects.order_by("hostname", "port")],
+            safe=False,
+        )
+    if request.method != "POST":
+        return JsonResponse({"error": "method not allowed"}, status=405)
+    body = _json_body(request)
+    if body is None:
+        return JsonResponse({"error": "invalid JSON"}, status=400)
+    hostname = body.get("hostname")
+    port = body.get("port", 80)
+    site_name = body.get("site_name")
+    err = {}
+    if not isinstance(hostname, str) or not hostname.strip():
+        err["hostname"] = ["Required."]
+    if isinstance(port, bool) or not isinstance(port, int) or port < 1:
+        err["port"] = ["Must be a positive integer."]
+    if not isinstance(site_name, str) or not site_name.strip():
+        err["site_name"] = ["Required."]
+    if err:
+        return JsonResponse({"error": err}, status=400)
+    hostname = hostname.strip().lower()
+    if Site.objects.filter(hostname=hostname, port=port).exists():
+        return JsonResponse({"error": {"hostname": ["Already exists."]}}, status=400)
+    site_name = site_name.strip()
+    try:
+        with transaction.atomic():
+            page = Page(
+                title=site_name, slug=slugify(f"{hostname}-{port}")[:255], live=True,
+            )
+            Page.get_first_root_node().add_child(instance=page)
+            page.save_revision().publish()
+            site = Site.objects.create(
+                hostname=hostname, port=port, site_name=site_name,
+                root_page=page, is_default_site=False,
+            )
+    except IntegrityError:
+        return JsonResponse({"error": {"hostname": ["Already exists."]}}, status=400)
+    return JsonResponse(_site_json(site), status=201)
 
 ACCESS_LOG_LIMIT = 200  # ponytail: no server pagination; add paging when >200 matters.
 

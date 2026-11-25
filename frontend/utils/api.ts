@@ -22,7 +22,7 @@ export function apiErrorText(e: unknown): string {
 }
 
 import { useBackendStore } from "~/stores/backend";
-import type { Controller, WebFilter, WebFilterOrg, WebFilterMember, ZabbixConfig, MonitorRule, MonitorItem, MonitorHistoryRow, HSUser, HSNode, HSPreauthkey, LicenseItem } from "~/types/api";
+import type { Controller, WebFilter, WebFilterOrg, WebFilterMember, ZabbixConfig, MonitorRule, MonitorItem, MonitorHistoryRow, HSUser, HSNode, HSPreauthkey, LicenseItem, OrgWithDevices, GroupOrg, SiteItem } from "~/types/api";
 import type { Route, NetworkDetail, NetworkRules, AccessLogs, MemberWritable, ControllerMemberOption, MqttTelemetryRow, RuleMode, RuleValidation, RuleCheatsheet, TemplateConfig } from "~/types/api";
 // csrftoken cookie lives on the backend domain — invisible to this cross-origin
 // CSRF token: read from X-CSRFToken header on any backend response.
@@ -361,6 +361,43 @@ export function deleteFeature(id: number): Promise<{ ok: boolean }> {
 // -- Organizations + Devices (superuser) --
 export function fetchOrganizationsDevices(): Promise<OrgWithDevices[]> {
   return api<OrgWithDevices[]>("/api/app/organizations/");
+}
+
+export function createOrganization(data: Record<string, unknown>): Promise<OrgWithDevices> {
+  return api<OrgWithDevices>("/api/app/organizations/", { method: "POST", body: JSON.stringify(data) });
+}
+export function updateOrganization(id: number, data: Record<string, unknown>): Promise<OrgWithDevices> {
+  return api<OrgWithDevices>(`/api/app/organizations/${id}/`, { method: "PATCH", body: JSON.stringify(data) });
+}
+export function deleteOrganization(id: number): Promise<{ deleted: number }> {
+  return api<{ deleted: number }>(`/api/app/organizations/${id}/`, { method: "DELETE" });
+}
+/** `field` is one of logo / logo_dashboard / favicon; `null` clears it. */
+export function setOrganizationImage(id: number, field: string, file: File | null): Promise<unknown> {
+  if (!file) return api<unknown>(`/api/app/organizations/${id}/images/${field}/`, { method: "DELETE" });
+  const body = new FormData();
+  body.append("file", file);
+  return api<unknown>(`/api/app/organizations/${id}/images/${field}/`, { method: "POST", body });
+}
+
+export function fetchGroupOrgs(): Promise<GroupOrg[]> {
+  return api<GroupOrg[]>("/api/app/group-organizations/");
+}
+export function createGroupOrg(data: Record<string, unknown>): Promise<GroupOrg> {
+  return api<GroupOrg>("/api/app/group-organizations/", { method: "POST", body: JSON.stringify(data) });
+}
+export function updateGroupOrg(id: number, data: Record<string, unknown>): Promise<GroupOrg> {
+  return api<GroupOrg>(`/api/app/group-organizations/${id}/`, { method: "PATCH", body: JSON.stringify(data) });
+}
+export function deleteGroupOrg(id: number): Promise<{ deleted: number }> {
+  return api<{ deleted: number }>(`/api/app/group-organizations/${id}/`, { method: "DELETE" });
+}
+
+export function fetchSites(): Promise<SiteItem[]> {
+  return api<SiteItem[]>("/api/app/sites/");
+}
+export function createSite(data: { hostname: string; port: number; site_name: string }): Promise<SiteItem> {
+  return api<SiteItem>("/api/app/sites/", { method: "POST", body: JSON.stringify(data) });
 }
 
 // -- Access history --

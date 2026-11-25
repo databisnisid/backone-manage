@@ -274,6 +274,12 @@ class GroupOrganizations(ClusterableModel):
         db_table = "group_organizations"
         verbose_name = _("Group Organization")
         verbose_name_plural = _("Group Organizations")
+        constraints = [
+            # V82: four `.get(main_org=...)` call sites assume one row each.
+            models.UniqueConstraint(
+                fields=["main_org"], name="accounts_group_org_main_org_uniq"
+            ),
+        ]
 
     def __str__(self):
         return f"{self.name}"

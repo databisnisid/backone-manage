@@ -57,5 +57,18 @@ urlpatterns = [
     path("features/", views.features_list, name="app_features"),
     path("features/<int:feature_id>/", views.features_detail, name="app_features_detail"),
     path("organizations/", views.organizations_devices, name="app_organizations_devices"),
+    path("organizations/<int:org_id>/", views.organizations_detail, name="app_organizations_detail"),
+    path(
+        "organizations/<int:org_id>/images/<str:field>/",
+        views.organizations_image,
+        name="app_organizations_image",
+    ),
+    path("group-organizations/", views.group_organizations, name="app_group_organizations"),
+    path(
+        "group-organizations/<int:group_id>/",
+        views.group_organizations_detail,
+        name="app_group_organizations_detail",
+    ),
+    path("sites/", views.sites, name="app_sites"),
     path("access-logs/", views.access_logs, name="app_access_logs"),
 ]

@@ -45,7 +45,7 @@
             <UInput v-model="form.name" placeholder="Rule name" />
           </UFormField>
           <UFormField label="Monitor Item" required class="mt-3">
-            <USelect v-model="form.item_id" :items="items.map(i => ({ label: i.name, value: i.item_id }))" />
+            <USelect v-model="form.item_id" :items="items.map(i => ({ label: i.name, value: i.item_id }))" value-key="value" />
           </UFormField>
           <div class="mt-3 grid grid-cols-2 gap-4">
             <UFormField label="Min Threshold">

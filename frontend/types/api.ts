@@ -428,11 +428,44 @@ export interface DeviceItem {
   updated_at: string | null;
 }
 
+export interface OrgRef {
+  id: number;
+  name: string;
+}
+
+export interface OrgImage {
+  id: number;
+  url: string;
+}
+
+export interface SiteItem {
+  id: number;
+  hostname: string;
+  port: number;
+  site_name: string;
+  is_default_site: boolean;
+  bound_org: number | null;
+}
+
 export interface OrgWithDevices {
   id: number;
   name: string;
   uuid: string;
+  is_no_org: boolean;
+  controller: OrgRef | null;
+  features: OrgRef | null;
+  site: { id: number; hostname: string; port: number; site_name: string } | null;
+  logo: OrgImage | null;
+  logo_dashboard: OrgImage | null;
+  favicon: OrgImage | null;
   devices: DeviceItem[];
+}
+
+export interface GroupOrg {
+  id: number;
+  name: string;
+  main_org: OrgRef;
+  member_org: OrgRef[];
 }
 export interface AccessLogItem {
   id: number;
