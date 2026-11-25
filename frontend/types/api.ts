@@ -63,6 +63,13 @@ export interface MemberProblemInfo {
   duration: number | null;
 }
 
+export interface MemberProblemHistory {
+  problem: string | null;
+  start_at: string | null;
+  end_at: string | null;
+  duration: number | null;
+}
+
 export interface MemberDetailInfo {
   member_id: string;
   name: string;
@@ -95,6 +102,7 @@ export interface MemberDetailInfo {
 export interface TelemetryResponse {
   member: MemberDetailInfo;
   problems: MemberProblemInfo[];
+  history: MemberProblemHistory[];
   mqtt: MqttDetail | null;
 }
 
@@ -249,9 +257,16 @@ export interface LicenseItem {
   id: number;
   node_id: string;
   organization_uuid: string | null;
+  organization_name: string | null;
+  /** `features_name` minus its trailing `/<org uuid>`; raw string stays in `license_features`. */
+  features_name: string;
+  license_features: string;
+  valid: boolean;
+  valid_until: string | null;
+  /** The validator's own message (`VALID`, `EC1104`, …) — shown verbatim. */
+  status_msg: string;
   is_block_rule: boolean;
   license_string: string;
-  license_features: string;
   created_at: string | null;
 }
 
@@ -291,8 +306,8 @@ export interface ZabbixConfig {
 export interface MonitorRule {
   id: number;
   name: string;
-  item_id: number;
-  item_name: string;
+  item_id: string | null;
+  item_name: string | null;
   threshold_min: number;
   threshold_max: number;
   duration: number;
@@ -302,7 +317,17 @@ export interface MonitorRule {
 export interface MonitorItem {
   id: number;
   name: string;
-  item_id: number;
+  item_id: string;
+}
+
+export interface MonitorHistoryRow {
+  id: number;
+  member: { member_id: string | null; name: string | null };
+  network: string | null;
+  problem: string | null;
+  start_at: string | null;
+  end_at: string | null;
+  duration: number | null;
 }
 
 export interface HSUser {

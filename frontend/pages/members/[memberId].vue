@@ -306,21 +306,44 @@
 
 
         <!-- Problems -->
-        <div v-if="data.problems.length" class="rounded-lg border border-default bg-(--ui-bg) p-5 shadow-sm">
-          <h2 class="text-sm font-medium text-(--ui-text-dimmed)">Open problems</h2>
-          <ul class="mt-3 space-y-2">
-            <li
-              v-for="(p, i) in data.problems"
-              :key="i"
-              class="flex items-center justify-between gap-2 rounded-lg border border-red-700/40 bg-red-500/10 px-3 py-2 text-sm"
-            >
-              <span class="text-red-600">{{ p.problem }}</span>
-              <span class="shrink-0 text-xs text-(--ui-text-dimmed)">
-                {{ p.start_at ? p.start_at.replace("T", " ").slice(0, 16) : "—" }}
-                <template v-if="p.duration"> · {{ fmtSeconds(p.duration) }}</template>
-              </span>
-            </li>
-          </ul>
+        <div
+          v-if="data.problems.length || data.history?.length"
+          class="rounded-lg border border-default bg-(--ui-bg) p-5 shadow-sm"
+        >
+          <template v-if="data.problems.length">
+            <h2 class="text-sm font-medium text-(--ui-text-dimmed)">Open problems</h2>
+            <ul class="mt-3 space-y-2">
+              <li
+                v-for="(p, i) in data.problems"
+                :key="i"
+                class="flex items-center justify-between gap-2 rounded-lg border border-red-700/40 bg-red-500/10 px-3 py-2 text-sm"
+              >
+                <span class="text-red-600">{{ p.problem }}</span>
+                <span class="shrink-0 text-xs text-(--ui-text-dimmed)">
+                  {{ p.start_at ? p.start_at.replace("T", " ").slice(0, 16) : "—" }}
+                  <template v-if="p.duration"> · {{ fmtSeconds(p.duration) }}</template>
+                </span>
+              </li>
+            </ul>
+          </template>
+          <template v-if="data.history?.length">
+            <h2 class="text-sm font-medium text-(--ui-text-dimmed)" :class="{ 'mt-4': data.problems.length }">
+              Problem history
+            </h2>
+            <ul class="mt-3 space-y-2">
+              <li
+                v-for="(p, i) in data.history"
+                :key="`h${i}`"
+                class="flex items-center justify-between gap-2 rounded-lg border border-default bg-(--ui-bg-elevated) px-3 py-2 text-sm"
+              >
+                <span>{{ p.problem }}</span>
+                <span class="shrink-0 text-xs text-(--ui-text-dimmed)" :title="`${fmtDateTime(p.start_at)} → ${fmtDateTime(p.end_at)}`">
+                  {{ p.end_at ? fmtRelative(p.end_at, now) : "—" }}
+                  <template v-if="p.duration"> · {{ fmtSeconds(p.duration) }}</template>
+                </span>
+              </li>
+            </ul>
+          </template>
         </div>
       </div>
       <div v-else class="p-4 text-sm text-(--ui-text-dimmed)">Loading…</div>

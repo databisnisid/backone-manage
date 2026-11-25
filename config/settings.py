@@ -298,6 +298,8 @@ MQTT_REDIS_CONN = redis.Redis(
 # Monitor
 # MONITOR_DELAY = 720 # 12 minutes
 MONITOR_DELAY = int(os.getenv("MONITOR_DELAY", "1800"))
+# Cap on rows the SPA Monitor History page fetches (SPEC V79) — cap, never paginate.
+MONITOR_HISTORY_LIMIT = int(os.getenv("MONITOR_HISTORY_LIMIT", "500"))
 
 # Online Status Delay
 ONLINE_STATUS_DELAY = int(os.getenv("ONLINE_STATUS_DELAY", "1250"))

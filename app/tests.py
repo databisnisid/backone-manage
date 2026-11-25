@@ -14,7 +14,7 @@ from licenses.models import Licenses
 from members.models import Members
 from networks.models import Networks
 from problems.models import MemberProblems
-from monitor.models import MonitorRules
+from monitor.models import MonitorItems, MonitorRules
 User = get_user_model()
 
 FAKE_STATUS = {"address": "fake00000000"}
@@ -1375,3 +1375,248 @@ class LicenseApiTests(TestCase):
         self.assertEqual(payload["uuid"], str(self.org.uuid))
         # The RSA private key never leaves the server.
         self.assertNotIn("license_key", payload)
+
+    def test_list_reports_verdict_per_row(self):
+        """V77: the row carries `check_license()`'s own verdict, not a re-derivation."""
+        import rsa
+        from datetime import datetime, timedelta
+        from django.utils import timezone
+
+        pub, priv = rsa.newkeys(2048)
+        valid_until = timezone.now() + timedelta(days=30)
+        payload = {
+            "node_id": self.lic.node_id,
+            "organization_uuid": str(self.org.uuid),
+            "controller_token": self.lic.get_controller_token(),
+            "valid_until": valid_until.strftime("%Y-%m-%d %H:%M:%S%z"),
+        }
+        self.lic.license_key = base64.b64encode(priv.save_pkcs1()).decode()
+        self.lic.license_string = base64.b64encode(
+            rsa.encrypt(json.dumps(payload).encode(), pub)
+        ).decode()
+        self.lic.license_features = json.dumps(
+            {"name": f"Enterprise/{self.org.uuid}", "uuid": str(self.org.uuid)}
+        )
+        self.lic.save()
+
+        self.client.force_login(self.root)
+        rows = {r["id"]: r for r in self.client.get(reverse("app_licenses")).json()}
+
+        valid, until, msg = self.lic.check_license()
+        row = rows[self.lic.id]
+        self.assertTrue(valid)
+        self.assertEqual(row["valid"], valid)
+        self.assertEqual(row["status_msg"], msg)
+        self.assertEqual(datetime.fromisoformat(row["valid_until"]), until)
+        self.assertEqual(row["organization_name"], self.org.name)
+        # The uuid column already says it; the raw string stays in the tooltip field.
+        self.assertEqual(row["features_name"], "Enterprise")
+        self.assertIn(str(self.org.uuid), row["license_features"])
+
+    def test_list_verdict_null_when_undecryptable(self):
+        """V77: an undecryptable row reports null `valid_until` plus the reason."""
+        self.client.force_login(self.root)
+        rows = {r["id"]: r for r in self.client.get(reverse("app_licenses")).json()}
+        row = rows[self.lic.id]
+        self.assertFalse(row["valid"])
+        self.assertIsNone(row["valid_until"])
+        self.assertTrue(row["status_msg"])
+
+
+class MonitorMenuApiTests(TestCase):
+    """SPEC V78/V79: shared item vocabulary behind superuser writes, solved-only history."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.features = Features.objects.create(name="Mon", number_of_member=10)
+
+        def make_org(name, no_org=False):
+            org = Organizations(name=name, features=cls.features, is_no_org=no_org)
+            org.save()
+            return org
+
+        cls.org_a = make_org("MonA")
+        cls.org_b = make_org("MonB")
+        cls.org_no = make_org("MonNo", no_org=True)
+        with mock.patch("controllers.backend.Zerotier.status", return_value=FAKE_STATUS):
+            cls.controller = Controllers(
+                name="monctl", uri="http://controller:9993", token="tok"
+            )
+            cls.controller.save()
+        cls.root = User.objects.create_superuser(
+            username="monroot", email="mr@t.co", password="x"
+        )
+        cls.u_a = User.objects.create_user(
+            username="mon-a", email="ma@t.co", password="x", organization=cls.org_a
+        )
+        cls.u_b = User.objects.create_user(
+            username="mon-b", email="mb@t.co", password="x", organization=cls.org_b
+        )
+        cls.u_no = User.objects.create_user(
+            username="mon-no", email="mn@t.co", password="x", organization=cls.org_no
+        )
+        cls.item = MonitorItems(name="CPU", item_id="cpu_usage")
+        cls.item.save()
+
+    def make_net(self, name, org, owner):
+        with mock.patch.object(
+            Controllers, "save", autospec=True
+        ), mock.patch("networks.models.Zerotier") as zt_cls:
+            zt = zt_cls.return_value
+            zt.list_networks.return_value = []
+            zt.add_network.return_value = dict(FAKE_NETWORK, nwid=f"nwid_{name}")
+            zt.get_network_info.return_value = FAKE_NETWORK
+            zt.set_network.return_value = FAKE_NETWORK
+            net = Networks(
+                name=name,
+                controller=self.controller,
+                organization=org,
+                user=owner,
+                network_id=f"nwid_{name}",
+            )
+            net.save()
+            return net
+
+    def make_member(self, member_id, name, net):
+        with mock.patch.object(
+            Controllers, "save", autospec=True
+        ), mock.patch("members.models.Zerotier") as zt_cls:
+            zt = zt_cls.return_value
+            zt.set_member.return_value = FAKE_MEMBER
+            zt.get_member_peers.return_value = FAKE_PEERS
+            member = Members(name=name, member_id=member_id, network=net)
+            member.save()
+            return member
+
+    def make_rule(self, name, org, user, item=None):
+        rule = MonitorRules(name=name, item=item or self.item, organization=org, user=user)
+        rule.save()
+        return rule
+
+    def make_problem(self, member, rule, is_done):
+        problem = MemberProblems(member=member, problem=rule, is_done=is_done)
+        problem.save()
+        return problem
+
+    # ── items: global read, superuser-only write ──
+
+    def test_items_readable_by_plain_user(self):
+        """V78: the keyword vocabulary must resolve for every tenant."""
+        self.client.force_login(self.u_b)
+        r = self.client.get(reverse("app_monitor_items"))
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("cpu_usage", [i["item_id"] for i in r.json()])
+
+    def test_items_create_requires_superuser(self):
+        self.client.force_login(self.u_a)
+        r = self.client.post(
+            reverse("app_monitor_items"),
+            data=json.dumps({"name": "Memory", "item_id": "memory_usage"}),
+            content_type="application/json",
+        )
+        self.assertEqual(r.status_code, 403)
+        self.assertFalse(MonitorItems.objects.filter(item_id="memory_usage").exists())
+
+    def test_items_create_rejects_duplicate_keyword(self):
+        self.client.force_login(self.root)
+        r = self.client.post(
+            reverse("app_monitor_items"),
+            data=json.dumps({"name": "Dup", "item_id": "CPU_Usage"}),
+            content_type="application/json",
+        )
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("item_id", r.json()["error"])
+
+    def test_items_create_lowercases_keyword(self):
+        self.client.force_login(self.root)
+        r = self.client.post(
+            reverse("app_monitor_items"),
+            data=json.dumps({"name": "Memory", "item_id": " Memory_Usage "}),
+            content_type="application/json",
+        )
+        self.assertEqual(r.status_code, 201)
+        self.assertEqual(r.json()["item_id"], "memory_usage")
+
+    def test_items_delete_blocked_while_referenced(self):
+        """V78: `MonitorRules.item` is SET_NULL, so a referenced delete is refused."""
+        self.make_rule("High CPU", self.org_a, self.u_a)
+        self.client.force_login(self.root)
+        r = self.client.delete(reverse("app_monitor_items_detail", args=[self.item.id]))
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("rule", r.json()["error"])
+        self.assertTrue(MonitorItems.objects.filter(id=self.item.id).exists())
+
+    def test_items_delete_allowed_once_unreferenced(self):
+        self.client.force_login(self.root)
+        r = self.client.delete(reverse("app_monitor_items_detail", args=[self.item.id]))
+        self.assertEqual(r.status_code, 200)
+        self.assertFalse(MonitorItems.objects.filter(id=self.item.id).exists())
+
+    def test_items_write_denied_for_plain_user(self):
+        self.client.force_login(self.u_a)
+        r = self.client.delete(reverse("app_monitor_items_detail", args=[self.item.id]))
+        self.assertEqual(r.status_code, 403)
+        self.assertTrue(MonitorItems.objects.filter(id=self.item.id).exists())
+
+    # ── history: solved only, org-scoped ──
+
+    def test_history_returns_only_solved_problems(self):
+        net = self.make_net("hist", self.org_a, self.u_a)
+        member = self.make_member("node-h1", "Node H1", net)
+        rule = self.make_rule("High CPU", self.org_a, self.u_a)
+        self.make_problem(member, rule, is_done=False)
+        self.make_problem(member, rule, is_done=True)
+
+        self.client.force_login(self.u_a)
+        data = self.client.get(reverse("app_monitor_history")).json()
+        self.assertEqual(len(data), 1)
+        self.assertEqual(data[0]["problem"], "High CPU")
+        self.assertEqual(data[0]["member"]["member_id"], "node-h1")
+        self.assertIsNotNone(data[0]["end_at"])
+
+    def test_history_isolated_between_orgs(self):
+        net_a = self.make_net("ha", self.org_a, self.u_a)
+        net_b = self.make_net("hb", self.org_b, self.u_b)
+        rule_a = self.make_rule("Rule A", self.org_a, self.u_a)
+        rule_b = self.make_rule("Rule B", self.org_b, self.u_b)
+        self.make_problem(self.make_member("node-ha", "Node HA", net_a), rule_a, True)
+        self.make_problem(self.make_member("node-hb", "Node HB", net_b), rule_b, True)
+
+        self.client.force_login(self.u_a)
+        data = self.client.get(reverse("app_monitor_history")).json()
+        self.assertEqual([p["problem"] for p in data], ["Rule A"])
+
+        self.client.force_login(self.root)
+        data = self.client.get(reverse("app_monitor_history")).json()
+        self.assertEqual(sorted(p["problem"] for p in data), ["Rule A", "Rule B"])
+
+    def test_history_is_user_scoped_for_no_org(self):
+        net_a = self.make_net("hn", self.org_a, self.u_a)
+        rule_a = self.make_rule("Rule A", self.org_a, self.u_a)
+        self.make_problem(self.make_member("node-hn", "Node HN", net_a), rule_a, True)
+
+        self.client.force_login(self.u_no)
+        self.assertEqual(self.client.get(reverse("app_monitor_history")).json(), [])
+
+    def test_history_read_only(self):
+        self.client.force_login(self.root)
+        r = self.client.post(reverse("app_monitor_history"))
+        self.assertEqual(r.status_code, 405)
+
+    # ── member page history ──
+
+    def test_member_telemetry_carries_solved_history_only(self):
+        net = self.make_net("mh", self.org_a, self.u_a)
+        member = self.make_member("node-mh", "Node MH", net)
+        rule = self.make_rule("High CPU", self.org_a, self.u_a)
+        self.make_problem(member, rule, is_done=False)
+        solved = self.make_problem(member, rule, is_done=True)
+
+        self.client.force_login(self.u_a)
+        data = self.client.get(reverse("app_member_telemetry", args=["node-mh"])).json()
+        self.assertEqual(len(data["problems"]), 1)
+        self.assertEqual(len(data["history"]), 1)
+        self.assertEqual(data["history"][0]["problem"], "High CPU")
+        self.assertEqual(
+            data["history"][0]["end_at"][:10], solved.end_at.date().isoformat()
+        )

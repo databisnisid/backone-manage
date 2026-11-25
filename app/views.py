@@ -310,6 +310,18 @@ def member_telemetry(request, member_id):
             }
             for p in problems
         ],
+        # Last 10 solved problems, same card as the open list (SPEC V79, T53).
+        "history": [
+            {
+                "problem": p.problem.name if p.problem else None,
+                "start_at": p.start_at.isoformat() if p.start_at else None,
+                "end_at": p.end_at.isoformat() if p.end_at else None,
+                "duration": p.duration,
+            }
+            for p in MemberProblems.solved.filter(member=member)
+            .select_related("problem")
+            .order_by("-end_at")[:10]
+        ],
     }
     m = Mqtt.objects.filter(member_id=member.member_id).first()
     if m:
@@ -965,15 +977,118 @@ def monitor_rules_detail(request, rule_id):
     })
 
 
+def _monitor_item_payload(item):
+    return {"id": item.id, "name": item.name, "item_id": item.item_id}
+
+
 @login_required
 @never_cache
 def monitor_items(request):
-    """Global MonitorItems — GET-only, no org filter."""
+    """Global MonitorItems — any logged-in user reads, superusers write (V78).
+
+    `item_id` is a keyword every tenant's rules resolve against, so a write is
+    a shared-namespace change and stays behind `is_superuser` (V75 precedent).
+    """
+    if request.method == "GET":
+        items = MonitorItems.objects.all().order_by("name")
+        return JsonResponse([_monitor_item_payload(i) for i in items], safe=False)
+
+    denied = _license_superuser_only(request)
+    if denied:
+        return denied
+    if request.method != "POST":
+        return JsonResponse({"error": "method not allowed"}, status=405)
+
+    body = _json_body(request)
+    if body is None:
+        return JsonResponse({"error": "invalid JSON"}, status=400)
+    item = MonitorItems(
+        name=str(body.get("name", "")).strip(),
+        item_id=str(body.get("item_id", "")).strip().lower(),
+    )
+    try:
+        item.full_clean()
+    except ValidationError as e:
+        return JsonResponse({"error": e.message_dict}, status=400)
+    item.save()
+    return JsonResponse(_monitor_item_payload(item), status=201)
+
+
+@login_required
+@never_cache
+def monitor_items_detail(request, item_id):
+    """Single MonitorItems row — superuser-only writes (V78)."""
+    denied = _license_superuser_only(request)
+    if denied:
+        return denied
+    item = MonitorItems.objects.filter(id=item_id).first()
+    if item is None:
+        return JsonResponse({"error": "not found"}, status=404)
+
+    if request.method == "GET":
+        return JsonResponse(_monitor_item_payload(item))
+
+    if request.method == "DELETE":
+        # MonitorRules.item is SET_NULL, so deleting a referenced keyword would
+        # silently blank every rule watching it. Refuse and name the count.
+        referencing = MonitorRules.objects.filter(item=item).count()
+        if referencing:
+            return JsonResponse(
+                {"error": "%d rule(s) still use this item" % referencing},
+                status=400,
+            )
+        item.delete()
+        return JsonResponse({"ok": True})
+
+    if request.method == "PUT":
+        body = _json_body(request)
+        if body is None:
+            return JsonResponse({"error": "invalid JSON"}, status=400)
+        if "name" in body:
+            item.name = str(body["name"]).strip()
+        if "item_id" in body:
+            item.item_id = str(body["item_id"]).strip().lower()
+        try:
+            item.full_clean()
+        except ValidationError as e:
+            return JsonResponse({"error": e.message_dict}, status=400)
+        item.save()
+        return JsonResponse(_monitor_item_payload(item))
+
+    return JsonResponse({"error": "method not allowed"}, status=405)
+
+
+def _monitor_history_row(problem):
+    member = problem.member
+    return {
+        "id": problem.id,
+        "member": {
+            "member_id": member.member_id if member else None,
+            "name": member.name if member else None,
+        },
+        "network": member.network.name if member else None,
+        "problem": problem.problem.name if problem.problem else None,
+        "start_at": problem.start_at.isoformat() if problem.start_at else None,
+        "end_at": problem.end_at.isoformat() if problem.end_at else None,
+        "duration": problem.duration,
+    }
+
+
+@login_required
+@never_cache
+def monitor_history(request):
+    """Solved problems only, org-scoped through `member_qs()` (V79).
+
+    Read-only: the Wagtail admin stays the place problem history is written.
+    """
     if request.method != "GET":
         return JsonResponse({"error": "method not allowed"}, status=405)
-    items = MonitorItems.objects.all()
-    data = [{"id": i.id, "name": i.name, "item_id": i.item_id} for i in items]
-    return JsonResponse(data, safe=False)
+    problems = (
+        MemberProblems.solved.filter(member__in=member_qs(request))
+        .select_related("member", "member__network", "problem")
+        .order_by("-end_at")[: settings.MONITOR_HISTORY_LIMIT]
+    )
+    return JsonResponse([_monitor_history_row(p) for p in problems], safe=False)
 
 
 @login_required
@@ -1327,16 +1442,36 @@ def licenses_list(request):
     if request.method != "GET":
         return JsonResponse({"error": "method not allowed"}, status=405)
     licenses = Licenses.objects.all().select_related("organization")
-    data = [{
-        "id": l.id,
-        "node_id": l.node_id,
-        "organization_uuid": str(l.organization.uuid) if l.organization else None,
-        "is_block_rule": l.is_block_rule,
-        "license_string": "****",
-        "license_features": l.license_features,
-        "created_at": l.created_at.isoformat() if l.created_at else None,
-    } for l in licenses]
-    return JsonResponse(data, safe=False)
+
+    def row(l):
+        # V77: the verdict comes from the model's one validator, never re-derived.
+        # `valid_until` lives only inside the encrypted license_string, so a failed
+        # decrypt is legitimately null with the reason in `status_msg`.
+        valid, valid_until, status_msg = l.check_license()
+        org_uuid = str(l.organization.uuid) if l.organization else None
+        try:
+            features = l.features_name() or ""
+        except (json.JSONDecodeError, TypeError):
+            features = ""
+        # `update_features()` writes "<name>/<org uuid>"; the uuid column already says it.
+        if org_uuid and features.endswith("/" + org_uuid):
+            features = features[: -len(org_uuid) - 1]
+        return {
+            "id": l.id,
+            "node_id": l.node_id,
+            "organization_uuid": org_uuid,
+            "organization_name": l.organization.name if l.organization else None,
+            "features_name": features,
+            "license_features": l.license_features,
+            "valid": bool(valid),
+            "valid_until": valid_until.isoformat() if valid_until else None,
+            "status_msg": status_msg,
+            "is_block_rule": l.is_block_rule,
+            "license_string": "****",
+            "created_at": l.created_at.isoformat() if l.created_at else None,
+        }
+
+    return JsonResponse([row(l) for l in licenses], safe=False)
 
 
 @login_required

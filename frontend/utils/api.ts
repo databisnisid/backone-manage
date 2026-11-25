@@ -22,7 +22,7 @@ export function apiErrorText(e: unknown): string {
 }
 
 import { useBackendStore } from "~/stores/backend";
-import type { Controller, WebFilter, WebFilterOrg, WebFilterMember, ZabbixConfig, MonitorRule, MonitorItem, HSUser, HSNode, HSPreauthkey, LicenseItem } from "~/types/api";
+import type { Controller, WebFilter, WebFilterOrg, WebFilterMember, ZabbixConfig, MonitorRule, MonitorItem, MonitorHistoryRow, HSUser, HSNode, HSPreauthkey, LicenseItem } from "~/types/api";
 import type { Route, NetworkDetail, NetworkRules, AccessLogs, MemberWritable, ControllerMemberOption, MqttTelemetryRow, RuleMode, RuleValidation, RuleCheatsheet, TemplateConfig } from "~/types/api";
 // csrftoken cookie lives on the backend domain — invisible to this cross-origin
 // CSRF token: read from X-CSRFToken header on any backend response.
@@ -268,6 +268,18 @@ export function deleteMonitorRule(id: number): Promise<{ ok: boolean }> {
 }
 export function fetchMonitorItems(): Promise<MonitorItem[]> {
   return api<MonitorItem[]>("/api/app/monitor-items/");
+}
+export function createMonitorItem(data: { name: string; item_id: string }): Promise<MonitorItem> {
+  return api<MonitorItem>("/api/app/monitor-items/", { method: "POST", body: JSON.stringify(data) });
+}
+export function updateMonitorItem(id: number, data: { name?: string; item_id?: string }): Promise<MonitorItem> {
+  return api<MonitorItem>(`/api/app/monitor-items/${id}/`, { method: "PUT", body: JSON.stringify(data) });
+}
+export function deleteMonitorItem(id: number): Promise<{ ok: boolean }> {
+  return api<{ ok: boolean }>(`/api/app/monitor-items/${id}/`, { method: "DELETE" });
+}
+export function fetchMonitorHistory(): Promise<MonitorHistoryRow[]> {
+  return api<MonitorHistoryRow[]>("/api/app/monitor-history/");
 }
 
 // ── Headscale ──

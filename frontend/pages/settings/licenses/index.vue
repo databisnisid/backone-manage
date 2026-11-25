@@ -23,9 +23,11 @@
         <thead>
           <tr class="border-b border-default bg-(--ui-bg-elevated) text-left text-(--ui-text-dimmed)">
             <th class="px-4 py-3 font-medium">Node ID</th>
-            <th class="px-4 py-3 font-medium">Org UUID</th>
-            <th class="px-4 py-3 font-medium">Block Rule</th>
-            <th class="px-4 py-3 font-medium">Created</th>
+            <th class="px-4 py-3 font-medium">UUID</th>
+            <th class="px-4 py-3 font-medium">Organization</th>
+            <th class="px-4 py-3 font-medium">Features</th>
+            <th class="px-4 py-3 font-medium">Valid Until</th>
+            <th class="px-4 py-3 font-medium">License Status</th>
             <th class="px-4 py-3 font-medium">Actions</th>
           </tr>
         </thead>
@@ -37,8 +39,14 @@
           >
             <td class="px-4 py-3 font-mono text-xs font-medium">{{ l.node_id }}</td>
             <td class="px-4 py-3 font-mono text-xs text-(--ui-text-dimmed)">{{ l.organization_uuid || "—" }}</td>
-            <td class="px-4 py-3">{{ l.is_block_rule ? "Yes" : "No" }}</td>
-            <td class="px-4 py-3 text-xs text-(--ui-text-dimmed)">{{ fmtDate(l.created_at) }}</td>
+            <td class="px-4 py-3">{{ l.organization_name || "—" }}</td>
+            <td class="px-4 py-3" :title="l.license_features">{{ l.features_name || "—" }}</td>
+            <td class="px-4 py-3 text-xs text-(--ui-text-dimmed)" :title="fmtDateTime(l.valid_until)">
+              {{ l.valid_until ? fmtRelative(l.valid_until, now) : "—" }}
+            </td>
+            <td class="px-4 py-3 text-xs" :class="l.valid ? 'text-emerald-600' : 'text-red-600'">
+              {{ l.status_msg || "—" }}
+            </td>
             <td class="px-4 py-3">
               <div class="flex gap-1">
                 <UButton icon="i-lucide-download" variant="ghost" size="xs" title="Download .lic" @click="download(l)" />
@@ -55,7 +63,10 @@
 <script setup lang="ts">
 import type { LicenseItem } from "~/types/api";
 import { apiErrorText } from "~/utils/api";
-import { fmtDate } from "~/utils/format";
+import { fmtDateTime, fmtRelative } from "~/utils/format";
+
+// V77/V73: relative "Valid Until" advances without a reload.
+const now = useNow();
 
 const licenses = ref<LicenseItem[]>([]);
 licenses.value = await fetchLicenses();

@@ -38,30 +38,6 @@
       </table>
     </div>
 
-    <div class="space-y-2">
-      <h3 class="text-base font-semibold">Monitor Items</h3>
-      <div class="overflow-hidden rounded-lg border border-default bg-(--ui-bg) shadow-sm">
-        <table class="w-full text-sm">
-          <thead>
-            <tr class="border-b border-default bg-(--ui-bg-elevated) text-left text-(--ui-text-dimmed)">
-              <th class="px-4 py-3 font-medium">Name</th>
-              <th class="px-4 py-3 font-medium">Item ID</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr
-              v-for="i in items"
-              :key="i.id"
-              class="border-b border-default last:border-0 hover:bg-(--ui-bg-elevated)"
-            >
-              <td class="px-4 py-3 font-medium">{{ i.name }}</td>
-              <td class="px-4 py-3 font-mono text-xs">{{ i.item_id }}</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
-
     <UModal v-model:open="showModal" :title="editing ? 'Edit Rule' : 'Create Rule'">
       <template #body>
         <UForm :state="form" @submit="save">
@@ -69,7 +45,7 @@
             <UInput v-model="form.name" placeholder="Rule name" />
           </UFormField>
           <UFormField label="Monitor Item" required class="mt-3">
-            <USelect v-model="form.item_id" :items="items.map(i => ({ label: i.name, value: i.id }))" />
+            <USelect v-model="form.item_id" :items="items.map(i => ({ label: i.name, value: i.item_id }))" />
           </UFormField>
           <div class="mt-3 grid grid-cols-2 gap-4">
             <UFormField label="Min Threshold">
@@ -96,6 +72,7 @@
 
 <script setup lang="ts">
 import type { MonitorRule, MonitorItem } from "~/types/api";
+import { apiErrorText } from "~/utils/api";
 
 const rules = ref<MonitorRule[]>([]);
 const items = ref<MonitorItem[]>([]);
@@ -104,12 +81,12 @@ const items = ref<MonitorItem[]>([]);
 const showModal = ref(false);
 const editing = ref<MonitorRule | null>(null);
 const saving = ref(false);
-const form = reactive({ name: "", item_id: 0, threshold_min: 0, threshold_max: 100, duration: 300 });
+const form = reactive({ name: "", item_id: "", threshold_min: 0, threshold_max: 100, duration: 300 });
 
 function openCreate() {
   editing.value = null;
   form.name = "";
-  form.item_id = items.value[0]?.id ?? 0;
+  form.item_id = items.value[0]?.item_id ?? "";
   form.threshold_min = 0;
   form.threshold_max = 100;
   form.duration = 300;
@@ -134,8 +111,8 @@ async function save() {
     }
     rules.value = await fetchMonitorRules();
     showModal.value = false;
-  } catch (e: any) {
-    console.error(e);
+  } catch (e) {
+    alert(apiErrorText(e));
   } finally {
     saving.value = false;
   }
