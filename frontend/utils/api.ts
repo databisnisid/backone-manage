@@ -300,6 +300,23 @@ export function deleteHSPreauthkey(id: number): Promise<{ ok: boolean }> {
 export function fetchLicenses(): Promise<LicenseItem[]> {
   return api<LicenseItem[]>("/api/app/licenses/");
 }
+export function uploadLicense(file: File): Promise<{ status: number; msg: string }> {
+  const body = new FormData();
+  body.append("file", file);
+  return api<{ status: number; msg: string }>("/api/app/licenses/upload/", { method: "POST", body });
+}
+export function deleteLicense(id: number): Promise<{ deleted: number }> {
+  return api<{ deleted: number }>(`/api/app/licenses/${id}/`, { method: "DELETE" });
+}
+/** `.lic` download — not JSON, so bypass `api()`. Returns the blob URL to click. */
+export async function downloadLicense(id: number): Promise<string> {
+  const backend = useBackendStore();
+  if (!backend.selected) throw new Error("No backend selected");
+  const base = backend.apiBase.replace(/\/$/, "");
+  const res = await fetch(`${base}/api/app/licenses/download/${id}/`, { credentials: "include" });
+  if (!res.ok) throw new ApiError(`API ${res.status} license download`, await res.json().catch(() => ({})));
+  return URL.createObjectURL(await res.blob());
+}
 
 // -- OperationalTime --
 export function fetchOperationalTimes(): Promise<OperationalTime[]> {

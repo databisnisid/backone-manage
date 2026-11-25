@@ -115,28 +115,29 @@
               </UFormField>
 
               <UFormField label="Excluded devices (always reachable)" name="excluded_members">
-                <div v-if="!networkMembers.length" class="text-sm text-(--ui-text-dimmed)">
+                <p v-if="!networkMembers.length" class="text-sm text-(--ui-text-dimmed)">
                   This network has no members.
-                </div>
-                <div v-else class="max-h-56 space-y-1 overflow-y-auto">
-                  <label
-                    v-for="member in networkMembers"
-                    :key="member.member_id"
-                    class="flex items-center gap-2 text-sm"
-                    :class="isSelectable(member) ? '' : 'opacity-50'"
-                  >
-                    <UCheckbox
-                      :model-value="selected.memberModels.includes(member.member_id)"
-                      :disabled="!isSelectable(member)"
-                      @update:model-value="(on: boolean) => toggle(selected.memberModels, member.member_id, on)"
-                    />
-                    <span>{{ member.name || member.member_id }}</span>
-                    <span class="font-mono text-xs text-(--ui-text-dimmed)">{{ member.member_id }}</span>
-                    <span v-if="!isSelectable(member)" class="text-xs text-(--ui-text-dimmed)">
-                      not a 10-character hex address — the compiler refuses it
-                    </span>
-                  </label>
-                </div>
+                </p>
+                <USelectMenu
+                  v-else
+                  v-model="selected.memberModels"
+                  :items="memberOptions"
+                  value-key="value"
+                  :filter-fields="['label', 'description']"
+                  multiple
+                  virtualize
+                  placeholder="Search a device…"
+                  class="w-full"
+                >
+                  <template #item-label="{ item }">
+                    <span>{{ item.label }}</span>
+                    <span class="ml-2 font-mono text-xs text-(--ui-text-dimmed)">{{ item.value }}</span>
+                  </template>
+                  <template #item-trailing="{ item }">
+                    <span v-if="item.disabled" class="text-xs text-(--ui-text-dimmed)">not 10-hex</span>
+                  </template>
+                </USelectMenu>
+
               </UFormField>
             </template>
 
@@ -270,10 +271,19 @@ if (loggedIn && canEditRules.value) {
   cheatsheet.value = await fetchRulesCheatsheet().catch(() => null);
 }
 
-/** V65: `Members.clean()` only enforces length, so the picker is the guard. */
-function isSelectable(member: Member): boolean {
-  return /^[0-9a-f]{10}$/.test(member.member_id);
-}
+/**
+ * One option per member, computed once per load: hundreds of devices stay
+ * searchable because `USelectMenu` filters on these strings (SPEC V62).
+ * `disabled` mirrors V65 — the compiler refuses anything but a 10-hex address.
+ */
+const memberOptions = computed(() =>
+  networkMembers.value.map((member) => ({
+    value: member.member_id,
+    label: member.name || member.member_id,
+    description: member.member_id,
+    disabled: !/^[0-9a-f]{10}$/.test(member.member_id),
+  })),
+);
 
 function loadConfig(source: TemplateConfig | null) {
   config.enabled = source?.enabled ?? false;

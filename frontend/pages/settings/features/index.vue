@@ -24,7 +24,7 @@
             <td class="px-4 py-3 font-medium">{{ f.name }}</td>
             <td class="px-4 py-3">{{ f.number_of_network }}</td>
             <td class="px-4 py-3">{{ f.number_of_member }}</td>
-            <td class="px-4 py-3">{{ formatDate(f.created_at) }}</td>
+            <td class="px-4 py-3">{{ fmtDate(f.created_at) }}</td>
             <td class="px-4 py-3">
               <div class="flex justify-end gap-2">
                 <UButton icon="i-lucide-pencil" color="neutral" variant="ghost" @click="openEdit(f)" />
@@ -80,6 +80,7 @@
 
 <script setup lang="ts">
 import type { Feature } from "~/types/api";
+import { fmtDate } from "~/utils/format";
 
 const BOOL_FIELDS = [
   { key: "network_multi_ip", label: "Multi IP Network" },
@@ -170,9 +171,5 @@ async function remove(f: Feature) {
   if (!confirm(`Delete feature "${f.name}"?`)) return;
   await deleteFeature(f.id);
   features.value = features.value.filter((x) => x.id !== f.id);
-}
-
-function formatDate(s: string | null) {
-  return s ? new Date(s).toLocaleDateString() : "—";
 }
 </script>

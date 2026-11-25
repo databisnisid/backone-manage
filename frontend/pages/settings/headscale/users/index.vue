@@ -22,7 +22,7 @@
           >
             <td class="px-4 py-3 font-medium">{{ u.name }}</td>
             <td class="px-4 py-3 text-(--ui-text-dimmed)">{{ u.description || "—" }}</td>
-            <td class="px-4 py-3 text-xs text-(--ui-text-dimmed)">{{ u.created_at ? new Date(u.created_at).toLocaleDateString() : "—" }}</td>
+            <td class="px-4 py-3 text-xs text-(--ui-text-dimmed)">{{ fmtDate(u.created_at) }}</td>
             <td class="px-4 py-3">
               <div class="flex gap-1">
                 <UButton icon="i-lucide-pencil" variant="ghost" size="xs" @click="openEdit(u)" />
@@ -57,6 +57,7 @@
 
 <script setup lang="ts">
 import type { HSUser } from "~/types/api";
+import { fmtDate } from "~/utils/format";
 
 const auth = useAuthStore();
 const users = ref<HSUser[]>([]);

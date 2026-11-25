@@ -1,3 +1,5 @@
+import base64
+import binascii
 import hashlib
 import json
 import logging
@@ -8,7 +10,7 @@ import urllib.request
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
-from django.http import JsonResponse
+from django.http import HttpResponse, JsonResponse
 from django.conf import settings
 from django.views.decorators.cache import never_cache
 from django.core.exceptions import ValidationError
@@ -36,6 +38,7 @@ from accounts.models import Features, Organizations, Devices
 from webfilters.models import WebFilters, WebFiltersOrg, WebFiltersMembers
 from zabbix.models import ZabbixConfigs
 from licenses.models import Licenses
+from licenses.utils import check_license
 from headscale.models import HS_Users, HS_Nodes, HS_Preauthkeys
 from problems.models import MemberProblems
 from axes.models import AccessLog, AccessFailureLog
@@ -43,6 +46,10 @@ from axes.models import AccessLog, AccessFailureLog
 User = get_user_model()
 
 logger = logging.getLogger(__name__)
+
+# A `.lic` file is a base64 blob of a few-KB JSON dict; anything larger is not
+# a license (SPEC §V76).
+MAX_LICENSE_UPLOAD = 256 * 1024
 
 
 def _jitter(member_id, scale):
@@ -1213,7 +1220,102 @@ def zabbix_configs_detail(request, zc_id):
 
     # GET — return full token on detail
     return JsonResponse({"id": zc.id, "name": zc.name, "url": zc.url, "token": zc.token})
-from licenses.models import Licenses
+
+
+def _license_superuser_only(request):
+    """`None` when the caller may touch licenses, else the 403 response."""
+    if not request.user.is_superuser:
+        return JsonResponse({"error": "forbidden"}, status=403)
+    return None
+
+
+@login_required
+@never_cache
+def license_detail(request, lic_id):
+    """Superuser-only single License delete (SPEC §V75)."""
+    denied = _license_superuser_only(request)
+    if denied:
+        return denied
+    license_obj = Licenses.objects.filter(id=lic_id).first()
+    if license_obj is None:
+        return JsonResponse({"error": "not found"}, status=404)
+    if request.method != "DELETE":
+        return JsonResponse({"error": "method not allowed"}, status=405)
+    license_obj.delete()
+    return JsonResponse({"deleted": lic_id})
+
+
+@login_required
+@never_cache
+def license_upload(request):
+    """Superuser-only license-file upload (SPEC §V76).
+
+    The dashboard tile posts the raw base64 `.lic` body to `licenses/views.py`
+    `license_handler`, which has no auth of its own. This endpoint keeps the
+    same validator (`check_license`, the only authority on whether a license is
+    acceptable) but behind `is_superuser`, and reports its verdict verbatim.
+    """
+    denied = _license_superuser_only(request)
+    if denied:
+        return denied
+    if request.method != "POST":
+        return JsonResponse({"error": "method not allowed"}, status=405)
+
+    upload = request.FILES.get("file")
+    if upload is None:
+        return JsonResponse({"error": "file required"}, status=400)
+    if upload.size > MAX_LICENSE_UPLOAD:
+        return JsonResponse({"error": "file too large"}, status=400)
+
+    try:
+        payload = base64.b64decode(upload.read(), validate=True).decode()
+        lic_json = json.loads(payload)
+    except (binascii.Error, ValueError, UnicodeDecodeError):
+        return JsonResponse({"error": "License Decode Error"}, status=400)
+    if not isinstance(lic_json, dict):
+        return JsonResponse({"error": "License Code Error"}, status=400)
+
+    result = check_license(lic_json)
+    return JsonResponse(result, status=200 if result.get("status") else 400)
+
+
+@login_required
+@never_cache
+def license_download(request, lic_id):
+    """Superuser-only `.lic` download — same payload the Wagtail button emits.
+
+    Informational only (SPEC §V76): the file is not re-uploadable here, the
+    vendor's own file is what `license_upload` accepts.
+    """
+    denied = _license_superuser_only(request)
+    if denied:
+        return denied
+    if request.method != "GET":
+        return JsonResponse({"error": "method not allowed"}, status=405)
+    license_obj = Licenses.objects.filter(id=lic_id).select_related(
+        "organization__controller"
+    ).first()
+    if license_obj is None:
+        return JsonResponse({"error": "not found"}, status=404)
+    org = license_obj.organization
+    payload = {
+        "name": str(org.name) if org else None,
+        "node_id": str(license_obj.node_id),
+        "uuid": str(org.uuid) if org else None,
+        "token": (
+            base64.b64encode(org.controller.token.encode()).decode()
+            if org and org.controller
+            else None
+        ),
+        "license_code": str(license_obj.license_string),
+        "is_block_rule": 1 if license_obj.is_block_rule else 0,
+    }
+    body = base64.b64encode(json.dumps(payload).encode()).decode()
+    response = HttpResponse(body, content_type="application/octet-stream")
+    response["Content-Disposition"] = (
+        f'attachment; filename="{payload["uuid"] or "license"}.lic"'
+    )
+    return response
 
 
 @login_required
@@ -1235,7 +1337,6 @@ def licenses_list(request):
         "created_at": l.created_at.isoformat() if l.created_at else None,
     } for l in licenses]
     return JsonResponse(data, safe=False)
-from headscale.models import HS_Users, HS_Nodes, HS_Preauthkeys
 
 
 @login_required

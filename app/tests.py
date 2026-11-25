@@ -1,18 +1,20 @@
+import base64
 import json
 import logging
 from unittest import mock
 
 from django.contrib.auth import get_user_model
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from accounts.models import Features, Organizations
 from controllers.models import Controllers
+from licenses.models import Licenses
 from members.models import Members
 from networks.models import Networks
 from problems.models import MemberProblems
 from monitor.models import MonitorRules
-
 User = get_user_model()
 
 FAKE_STATUS = {"address": "fake00000000"}
@@ -1291,3 +1293,85 @@ class NetworkRulesModeTests(TestCase):
         self.assertIn("ipv6", body["ethertypes"])
         self.assertIn("icmp6", body["ip_protocols"])
         self.assertEqual(body["clauses"], ["and", "not", "or", "xor"])
+
+
+class LicenseApiTests(TestCase):
+    """SPEC §V75/§V76: license writes are superuser-only, validation is `check_license`'s."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.org = Organizations(name="LicOrg")
+        cls.org.save()
+        # `Licenses.save()` takes no kwargs, so `.objects.create()` is unusable.
+        cls.lic = Licenses(
+            organization=cls.org,
+            node_id="abcdef1234567890",
+            license_string="LICENSE-CODE",
+            is_block_rule=True,
+        )
+        cls.lic.save()
+        cls.root = User.objects.create_superuser(
+            username="licroot", email="lr@t.co", password="x"
+        )
+        cls.plain = User.objects.create_user(
+            username="licplain", email="lp@t.co", password="x"
+        )
+
+    def _upload(self, payload: dict | str):
+        body = (
+            payload
+            if isinstance(payload, str)
+            else base64.b64encode(json.dumps(payload).encode()).decode()
+        )
+        f = SimpleUploadedFile("l.lic", body.encode(), content_type="application/octet-stream")
+        return self.client.post(reverse("app_license_upload"), {"file": f})
+
+    def test_upload_rejects_non_superuser(self):
+        self.client.force_login(self.plain)
+        r = self._upload({"node_id": "x"})
+        self.assertEqual(r.status_code, 403)
+
+    def test_upload_rejects_undecodable_file(self):
+        self.client.force_login(self.root)
+        self.assertEqual(self._upload("!!!not base64!!!").status_code, 400)
+
+    def test_upload_reports_validator_verdict(self):
+        self.client.force_login(self.root)
+        with mock.patch("app.views.check_license", return_value={"status": 0, "msg": "License is NOT VALID"}) as cl:
+            r = self._upload({"node_id": "abc", "uuid": "u", "token": "dA==", "license_code": "c", "is_block_rule": 1, "features": {}})
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(r.json(), {"status": 0, "msg": "License is NOT VALID"})
+        # The validator receives the decoded JSON verbatim - no re-shaping here.
+        self.assertEqual(cl.call_args.args[0]["license_code"], "c")
+
+    def test_upload_rejects_missing_file(self):
+        self.client.force_login(self.root)
+        self.assertEqual(self.client.post(reverse("app_license_upload")).status_code, 400)
+
+    def test_delete_removes_license_and_is_superuser_only(self):
+        self.client.force_login(self.plain)
+        self.assertEqual(
+            self.client.delete(reverse("app_license_detail", args=[self.lic.id])).status_code, 403
+        )
+        self.client.force_login(self.root)
+        r = self.client.delete(reverse("app_license_detail", args=[self.lic.id]))
+        self.assertEqual(r.status_code, 200)
+        self.assertFalse(Licenses.objects.filter(id=self.lic.id).exists())
+
+    def test_delete_unknown_is_404(self):
+        self.client.force_login(self.root)
+        self.assertEqual(
+            self.client.delete(reverse("app_license_detail", args=[999999])).status_code, 404
+        )
+
+    def test_download_emits_decodable_lic(self):
+        self.client.force_login(self.root)
+        r = self.client.get(reverse("app_license_download", args=[self.lic.id]))
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("attachment", r["Content-Disposition"])
+        payload = json.loads(base64.b64decode(r.content).decode())
+        self.assertEqual(payload["node_id"], self.lic.node_id)
+        self.assertEqual(payload["license_code"], "LICENSE-CODE")
+        self.assertEqual(payload["uuid"], str(self.org.uuid))
+        # The RSA private key never leaves the server.
+        self.assertNotIn("license_key", payload)

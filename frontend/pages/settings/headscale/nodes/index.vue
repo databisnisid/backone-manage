@@ -20,7 +20,7 @@
             <td class="px-4 py-3 font-medium">{{ n.name }}</td>
             <td class="px-4 py-3 font-mono text-xs text-(--ui-text-dimmed)">{{ n.node_key }}</td>
             <td class="px-4 py-3 font-mono text-xs">{{ n.addresses }}</td>
-            <td class="px-4 py-3 text-xs text-(--ui-text-dimmed)">{{ n.created_at ? new Date(n.created_at).toLocaleDateString() : "—" }}</td>
+            <td class="px-4 py-3 text-xs text-(--ui-text-dimmed)">{{ fmtDate(n.created_at) }}</td>
           </tr>
         </tbody>
       </table>
@@ -30,6 +30,7 @@
 
 <script setup lang="ts">
 import type { HSNode } from "~/types/api";
+import { fmtDate } from "~/utils/format";
 
 const nodes = ref<HSNode[]>([]);
 nodes.value = await fetchHSNodes();

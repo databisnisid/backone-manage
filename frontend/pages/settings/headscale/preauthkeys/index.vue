@@ -26,7 +26,7 @@
             <td class="px-4 py-3">{{ k.is_reusable ? "Yes" : "No" }}</td>
             <td class="px-4 py-3">{{ k.is_ephemeral ? "Yes" : "No" }}</td>
             <td class="px-4 py-3">{{ k.is_used ? "Yes" : "No" }}</td>
-            <td class="px-4 py-3 text-xs text-(--ui-text-dimmed)">{{ k.expiration ? new Date(k.expiration).toLocaleDateString() : "—" }}</td>
+            <td class="px-4 py-3 text-xs text-(--ui-text-dimmed)" :title="fmtDateTime(k.expiration)">{{ fmtRelative(k.expiration, now) }}</td>
             <td class="px-4 py-3">
               <UButton icon="i-lucide-trash" variant="ghost" color="error" size="xs" @click="remove(k)" />
             </td>
@@ -63,6 +63,9 @@
 
 <script setup lang="ts">
 import type { HSPreauthkey } from "~/types/api";
+import { fmtDateTime, fmtRelative } from "~/utils/format";
+
+const now = useNow();
 
 const keys = ref<HSPreauthkey[]>([]);
 keys.value = await fetchHSPreauthkeys();

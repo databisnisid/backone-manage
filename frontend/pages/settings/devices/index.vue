@@ -31,7 +31,7 @@
             <td class="px-4 py-2 font-medium">{{ d.name }}</td>
             <td class="px-4 py-2 font-mono text-xs">{{ d.device_id }}</td>
             <td class="px-4 py-2">{{ d.username || "—" }}</td>
-            <td class="px-4 py-2">{{ formatDate(d.created_at) }}</td>
+            <td class="px-4 py-2">{{ fmtDate(d.created_at) }}</td>
           </tr>
           <tr v-if="!org.devices.length">
             <td colspan="4" class="px-4 py-4 text-center text-(--ui-text-dimmed)">No devices</td>
@@ -45,15 +45,12 @@
 
 <script setup lang="ts">
 import type { OrgWithDevices } from "~/types/api";
+import { fmtDate } from "~/utils/format";
 
 const orgs = ref<OrgWithDevices[]>([]);
 const auth = useAuthStore();
 await requireAuth();
 if (auth.loggedIn) {
   orgs.value = await fetchOrganizationsDevices();
-}
-
-function formatDate(s: string | null) {
-  return s ? new Date(s).toLocaleDateString() : "—";
 }
 </script>

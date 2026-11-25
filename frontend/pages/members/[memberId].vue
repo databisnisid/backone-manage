@@ -76,19 +76,19 @@
             <dl class="mt-3 grid grid-cols-2 gap-4 text-sm">
               <div>
                 <dt class="text-(--ui-text-dimmed)">First seen</dt>
-                <dd class="mt-0.5">{{ data.member.created_at || "—" }}</dd>
+                <dd class="mt-0.5">{{ fmtDateTime(data.member.created_at) }}</dd>
               </div>
               <div>
                 <dt class="text-(--ui-text-dimmed)">Last update</dt>
-                <dd class="mt-0.5">{{ data.member.updated_at || "—" }}</dd>
+                <dd class="mt-0.5">{{ fmtDateTime(data.member.updated_at) }}</dd>
               </div>
               <div>
                 <dt class="text-(--ui-text-dimmed)">Online since</dt>
-                <dd class="mt-0.5">{{ data.member.online_at || "—" }}</dd>
+                <dd class="mt-0.5">{{ fmtDateTime(data.member.online_at) }}</dd>
               </div>
               <div>
                 <dt class="text-(--ui-text-dimmed)">Offline since</dt>
-                <dd class="mt-0.5">{{ data.member.offline_at || "—" }}</dd>
+                <dd class="mt-0.5">{{ fmtDateTime(data.member.offline_at) }}</dd>
               </div>
               <div>
                 <dt class="text-(--ui-text-dimmed)">Member code</dt>
@@ -168,6 +168,48 @@
               </div>
             </div>
           </div>
+
+
+        <!-- Config -->
+        <div v-if="data.member" class="rounded-lg border border-default bg-(--ui-bg) p-5 shadow-sm">
+          <h2 class="text-sm font-medium text-(--ui-text-dimmed)">Configuration</h2>
+          <dl class="mt-3 grid grid-cols-2 gap-4 text-sm">
+            <div>
+              <dt class="text-(--ui-text-dimmed)">Authorized</dt>
+              <dd class="mt-0.5">
+                <span :class="data.member.is_authorized ? 'text-emerald-600' : 'text-red-600'">{{ data.member.is_authorized ? "yes" : "no" }}</span>
+              </dd>
+            </div>
+            <div>
+              <dt class="text-(--ui-text-dimmed)">Bridge</dt>
+              <dd class="mt-0.5">{{ data.member.is_bridge ? "yes" : "no" }}</dd>
+            </div>
+            <div>
+              <dt class="text-(--ui-text-dimmed)">No auto IP</dt>
+              <dd class="mt-0.5">{{ data.member.is_no_auto_ip ? "yes" : "no" }}</dd>
+            </div>
+            <div>
+              <dt class="text-(--ui-text-dimmed)">DPI</dt>
+              <dd class="mt-0.5">{{ data.member.is_dpi ? "enabled" : "off" }}</dd>
+            </div>
+            <div>
+              <dt class="text-(--ui-text-dimmed)">WAF</dt>
+              <dd class="mt-0.5">{{ data.member.is_waf ? "enabled" : "off" }}</dd>
+            </div>
+            <div>
+              <dt class="text-(--ui-text-dimmed)">Tags</dt>
+              <dd class="mt-0.5 font-mono text-xs">{{ data.member.tags || "—" }}</dd>
+            </div>
+            <div>
+              <dt class="text-(--ui-text-dimmed)">Mobile</dt>
+              <dd class="mt-0.5 font-mono text-xs">{{ data.member.mobile_number_first || "—" }}</dd>
+            </div>
+            <div>
+              <dt class="text-(--ui-text-dimmed)">Deauth timer</dt>
+              <dd class="mt-0.5">{{ data.member.deauth_timer ? data.member.deauth_timer + " h" : "—" }}</dd>
+            </div>
+          </dl>
+        </div>
         </div>
 
         <!-- Quota -->
@@ -213,21 +255,25 @@
         <!-- Telemetry -->
         <div class="rounded-lg border border-default bg-(--ui-bg) p-5 shadow-sm">
           <h2 class="text-sm font-medium text-(--ui-text-dimmed)">Telemetry</h2>
-          <div v-if="data.mqtt">
-            <div ref="chartEl" class="mt-3 h-64 w-full"></div>
-            <div class="mt-2 flex flex-wrap gap-x-6 gap-y-1 text-xs text-(--ui-text-dimmed)">
-              <span>CPU load: {{ data.mqtt.load_1 }} / {{ data.mqtt.load_5 }} / {{ data.mqtt.load_15 }}</span>
-              <span>RSSI: {{ data.mqtt.rssi_signal ?? "—" }} dBm</span>
-              <span>Last update: {{ data.mqtt.updated_at || "—" }}</span>
-            </div>
+          <div v-if="data.mqtt" class="mt-3 grid gap-6 md:grid-cols-2">
+            <figure class="m-0">
+              <div ref="chartEl" class="h-48 w-full"></div>
+              <figcaption class="text-center text-sm font-medium">CPU {{ cpuPct }}%</figcaption>
+            </figure>
+            <figure class="m-0">
+              <div ref="memChartEl" class="h-48 w-full"></div>
+              <figcaption class="text-center text-sm font-medium">Memory {{ memPct }}%</figcaption>
+            </figure>
           </div>
-          <div v-else class="mt-3 text-sm text-(--ui-text-dimmed)">No telemetry for this member.</div>
-        </div>
-
-        <!-- Link status -->
-        <div v-if="data.mqtt" class="rounded-lg border border-default bg-(--ui-bg) p-5 shadow-sm">
-          <h2 class="text-sm font-medium text-(--ui-text-dimmed)">Link</h2>
-          <dl class="mt-3 grid grid-cols-2 gap-4 text-sm md:grid-cols-4">
+          <dl v-if="data.mqtt" class="mt-4 grid grid-cols-2 gap-4 text-sm md:grid-cols-4">
+            <div>
+              <dt class="text-(--ui-text-dimmed)">RSSI</dt>
+              <dd class="mt-0.5">{{ data.mqtt.rssi_signal ?? "—" }} dBm</dd>
+            </div>
+            <div>
+              <dt class="text-(--ui-text-dimmed)">Cores</dt>
+              <dd class="mt-0.5">{{ data.mqtt.num_core ?? "—" }}</dd>
+            </div>
             <div>
               <dt class="text-(--ui-text-dimmed)">Packet loss</dt>
               <dd class="mt-0.5">
@@ -246,48 +292,16 @@
               <dt class="text-(--ui-text-dimmed)">Port status</dt>
               <dd class="mt-0.5 font-mono text-xs">{{ data.mqtt.port_status || "—" }}</dd>
             </div>
-          </dl>
-        </div>
-
-        <!-- Config -->
-        <div v-if="data.member" class="rounded-lg border border-default bg-(--ui-bg) p-5 shadow-sm">
-          <h2 class="text-sm font-medium text-(--ui-text-dimmed)">Configuration</h2>
-          <dl class="mt-3 grid grid-cols-2 gap-4 text-sm md:grid-cols-4">
-            <div>
-              <dt class="text-(--ui-text-dimmed)">Authorized</dt>
-              <dd class="mt-0.5">
-                <span :class="data.member.is_authorized ? 'text-emerald-600' : 'text-red-600'">{{ data.member.is_authorized ? "yes" : "no" }}</span>
-              </dd>
+            <div class="col-span-2 md:col-span-4">
+              <dt class="text-(--ui-text-dimmed)">Load 1 / 5 / 15</dt>
+              <dd class="mt-0.5 font-mono text-xs">{{ data.mqtt.load_1 }} / {{ data.mqtt.load_5 }} / {{ data.mqtt.load_15 }}</dd>
             </div>
-            <div>
-              <dt class="text-(--ui-text-dimmed)">Bridge</dt>
-              <dd class="mt-0.5">{{ data.member.is_bridge ? "yes" : "no" }}</dd>
-            </div>
-            <div>
-              <dt class="text-(--ui-text-dimmed)">No auto IP</dt>
-              <dd class="mt-0.5">{{ data.member.is_no_auto_ip ? "yes" : "no" }}</dd>
-            </div>
-            <div>
-              <dt class="text-(--ui-text-dimmed)">DPI</dt>
-              <dd class="mt-0.5">{{ data.member.is_dpi ? "enabled" : "off" }}</dd>
-            </div>
-            <div>
-              <dt class="text-(--ui-text-dimmed)">WAF</dt>
-              <dd class="mt-0.5">{{ data.member.is_waf ? "enabled" : "off" }}</dd>
-            </div>
-            <div>
-              <dt class="text-(--ui-text-dimmed)">Tags</dt>
-              <dd class="mt-0.5 font-mono text-xs">{{ data.member.tags || "—" }}</dd>
-            </div>
-            <div>
-              <dt class="text-(--ui-text-dimmed)">Mobile</dt>
-              <dd class="mt-0.5 font-mono text-xs">{{ data.member.mobile_number_first || "—" }}</dd>
-            </div>
-            <div>
-              <dt class="text-(--ui-text-dimmed)">Deauth timer</dt>
-              <dd class="mt-0.5">{{ data.member.deauth_timer ? data.member.deauth_timer + " h" : "—" }}</dd>
+            <div class="col-span-2 md:col-span-4">
+              <dt class="text-(--ui-text-dimmed)">Last update</dt>
+              <dd class="mt-0.5" :title="fmtDateTime(data.mqtt.updated_at)">{{ fmtRelative(data.mqtt.updated_at, now) }}</dd>
             </div>
           </dl>
+          <div v-else class="mt-3 text-sm text-(--ui-text-dimmed)">No telemetry for this member.</div>
         </div>
 
 
@@ -358,8 +372,11 @@
 
 <script setup lang="ts">
 import type { TelemetryResponse } from "~/types/api";
+import { fmtDateTime, fmtRelative } from "~/utils/format";
 
 const data = ref<TelemetryResponse | null>(null);
+/** V73: ticking clock so relative labels advance without a reload. */
+const now = useNow();
 const route = useRoute();
 const auth = useAuthStore();
 await requireAuth();
@@ -511,7 +528,9 @@ async function remove() {
 }
 
 const chartEl = ref<HTMLElement | null>(null);
-const { setOption, dispose } = useECharts(chartEl);
+const memChartEl = ref<HTMLElement | null>(null);
+const cpuChart = useECharts(chartEl);
+const memChart = useECharts(memChartEl);
 
 function fmtSeconds(s: number): string {
   if (s < 60) return `${s}s`;
@@ -543,37 +562,47 @@ const quotaPct = computed(() => {
   const cur = m.quota_first_current ?? 0;
   return Math.min(100, Math.round((cur / m.quota_first_total) * 100));
 });
+
+// Both fields are percentages straight from the device payload.
+function asPct(v: number | null | undefined): number {
+  return v == null || !Number.isFinite(v) ? 0 : Math.min(100, Math.max(0, Math.round(v)));
+}
+const cpuPct = computed(() => asPct(data.value?.mqtt?.cpu_usage));
+const memPct = computed(() => asPct(data.value?.mqtt?.memory_usage));
 const lossClass = computed(() => {
   const loss = data.value?.mqtt?.packet_loss;
   if (loss == null || loss < 0) return "";
   return loss > 5 ? "text-red-600" : loss > 1 ? "text-amber-600" : "text-emerald-600";
 });
-
-// Data is loaded during setup (top-level await), so the template is already
-// rendered by onMounted — a watcher would fire before chartEl exists.
-onMounted(async () => {
-  await nextTick();
-  const m = data.value?.mqtt;
-  if (!m || !chartEl.value) return;
-  setOption({
-    tooltip: {},
-    xAxis: { type: "category", data: ["CPU", "Mem", "Loss", "RTT", "Load"] },
-    yAxis: { type: "value" },
+function donut(pct: number, name: string, color: string) {
+  return {
+    tooltip: { trigger: "item", formatter: "{b}: {c}%" },
     series: [
       {
-        type: "bar",
+        type: "pie",
+        radius: ["58%", "80%"],
+        avoidLabelOverlap: false,
+        label: { show: false },
         data: [
-          m.cpu_usage ?? 0,
-          m.memory_usage ?? 0,
-          m.packet_loss != null && m.packet_loss >= 0 ? m.packet_loss : 0,
-          m.round_trip != null && m.round_trip >= 0 ? m.round_trip : 0,
-          m.load_1 ?? 0,
+          { value: pct, name: `${name} used`, itemStyle: { color } },
+          { value: 100 - pct, name: "Free", itemStyle: { color: "#e2e8f0" } },
         ],
-        itemStyle: { color: "#0ea5e9" },
       },
     ],
-  });
+  };
+}
+
+// Data is loaded during setup (top-level await), so the template is already
+// rendered by onMounted — a watcher would fire before the refs exist.
+onMounted(async () => {
+  await nextTick();
+  if (!data.value?.mqtt) return;
+  if (chartEl.value) cpuChart.setOption(donut(cpuPct.value, "CPU", "#0ea5e9"));
+  if (memChartEl.value) memChart.setOption(donut(memPct.value, "Memory", "#8b5cf6"));
 });
 
-onUnmounted(dispose);
+onUnmounted(() => {
+  cpuChart.dispose();
+  memChart.dispose();
+});
 </script>

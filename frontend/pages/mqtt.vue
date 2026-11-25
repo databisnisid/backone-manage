@@ -60,8 +60,8 @@
                     {{ r.is_fresh ? "fresh" : "stale" }}
                   </UBadge>
                 </td>
-                <td class="px-4 py-3 text-xs text-(--ui-text-dimmed)" :title="fmt(r.updated_at)">
-                  {{ fmtRelative(r.updated_at) }}
+                <td class="px-4 py-3 text-xs text-(--ui-text-dimmed)" :title="fmtDateTime(r.updated_at)">
+                  {{ fmtRelative(r.updated_at, now) }}
                 </td>
               </tr>
               <tr v-if="!visible.length">
@@ -100,27 +100,10 @@ const visible = computed<MqttTelemetryRow[]>(() => {
   );
 });
 
-const rtf = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
-const UNITS: [Intl.RelativeTimeFormatUnit, number][] = [
-  ["year", 31536000],
-  ["month", 2592000],
-  ["day", 86400],
-  ["hour", 3600],
-  ["minute", 60],
-];
+import { fmtDateTime, fmtRelative } from "~/utils/format";
 
-function fmt(value: string | null) {
-  return value ? new Date(value).toLocaleString() : "—";
-}
-
-function fmtRelative(value: string | null) {
-  if (!value) return "—";
-  const seconds = Math.round((new Date(value).getTime() - Date.now()) / 1000);
-  for (const [unit, size] of UNITS) {
-    if (Math.abs(seconds) >= size) return rtf.format(Math.round(seconds / size), unit);
-  }
-  return rtf.format(seconds, "second");
-}
+// V73: relative labels must advance while the tab stays open.
+const now = useNow();
 
 function navigateToMember(id: string) {
   navigateTo(`/members/${encodeURIComponent(id)}`);

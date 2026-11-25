@@ -39,9 +39,9 @@
             <td class="max-w-xs truncate px-4 py-3 text-xs text-(--ui-text-dimmed)" :title="row.user_agent || ''">
               {{ row.user_agent || "—" }}
             </td>
-            <td class="px-4 py-3 text-xs text-(--ui-text-dimmed)">{{ fmt(row.attempt_time) }}</td>
+            <td class="px-4 py-3 text-xs text-(--ui-text-dimmed)">{{ fmtDateTime(row.attempt_time) }}</td>
             <td class="px-4 py-3 text-xs">
-              <template v-if="tab === 'logs'">{{ fmt((row as AccessLogItem).logout_time) }}</template>
+              <template v-if="tab === 'logs'">{{ fmtDateTime((row as AccessLogItem).logout_time) }}</template>
               <UBadge v-else :color="(row as AccessFailureItem).locked_out ? 'error' : 'neutral'" variant="subtle">
                 {{ (row as AccessFailureItem).locked_out ? "Yes" : "No" }}
               </UBadge>
@@ -58,6 +58,7 @@
 
 <script setup lang="ts">
 import type { AccessFailureItem, AccessLogItem } from "~/types/api";
+import { fmtDateTime } from "~/utils/format";
 
 const tab = ref<"logs" | "failures">("logs");
 const filter = ref("");
@@ -77,8 +78,4 @@ const visible = computed(() => {
     (r) => r.username?.toLowerCase().includes(q) || r.ip_address?.toLowerCase().includes(q),
   );
 });
-
-function fmt(value: string | null | undefined) {
-  return value ? new Date(value).toLocaleString() : "—";
-}
 </script>
