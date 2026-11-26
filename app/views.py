@@ -916,7 +916,13 @@ def monitor_rules(request):
         item = MonitorItems.objects.filter(item_id=item_id).first()
         if not item:
             return JsonResponse({"error": {"item_id": ["Invalid item."]}}, status=400)
-        rule = MonitorRules(name=name, item=item, item_threshold=threshold)
+        rule = MonitorRules(
+            name=name,
+            item=item,
+            item_threshold=threshold,
+            user=request.user,
+            organization=request.user.organization,
+        )
         try:
             rule.full_clean()
         except ValidationError as e:
@@ -1815,7 +1821,9 @@ def operational_times(request):
         net, err = _resolve_ot_network(request, body)
         if err:
             return JsonResponse({"error": err}, status=400)
-        ot = OperationalTime(network=net)
+        ot = OperationalTime(
+            network=net, user=request.user, organization=request.user.organization
+        )
         err = _apply_ot_body(ot, body)
         if err:
             return JsonResponse({"error": err}, status=400)

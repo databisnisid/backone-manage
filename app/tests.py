@@ -14,7 +14,7 @@ from licenses.models import Licenses
 from members.models import Members
 from networks.models import Networks
 from problems.models import MemberProblems
-from monitor.models import MonitorItems, MonitorRules
+from monitor.models import MonitorItems, MonitorRules, OperationalTime
 User = get_user_model()
 
 FAKE_STATUS = {"address": "fake00000000"}
@@ -1558,6 +1558,35 @@ class MonitorMenuApiTests(TestCase):
         self.assertEqual(r.status_code, 403)
         self.assertTrue(MonitorItems.objects.filter(id=self.item.id).exists())
 
+    # ── creates carry the session owner + org before full_clean() ──
+
+    def test_rule_create_sets_owner_and_org(self):
+        """`user`/`organization` are blank=null but full_clean() rejects None."""
+        self.client.force_login(self.u_a)
+        r = self.client.post(
+            reverse("app_monitor_rules"),
+            data=json.dumps(
+                {"name": "Disk", "item_id": "cpu_usage", "item_threshold": 90}
+            ),
+            content_type="application/json",
+        )
+        self.assertEqual(r.status_code, 201, r.content)
+        rule = MonitorRules.objects.get(name="Disk")
+        self.assertEqual(rule.organization, self.org_a)
+        self.assertEqual(rule.user, self.u_a)
+
+    def test_operational_time_create_sets_owner_and_org(self):
+        net = self.make_net("ot", self.org_a, self.u_a)
+        self.client.force_login(self.u_a)
+        r = self.client.post(
+            reverse("app_operational_times"),
+            data=json.dumps({"network_id": net.network_id}),
+            content_type="application/json",
+        )
+        self.assertEqual(r.status_code, 201, r.content)
+        ot = OperationalTime.objects.get(network=net)
+        self.assertEqual(ot.organization, self.org_a)
+        self.assertEqual(ot.user, self.u_a)
     # ── history: solved only, org-scoped ──
 
     def test_history_returns_only_solved_problems(self):
