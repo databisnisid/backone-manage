@@ -10,9 +10,7 @@
           <tr class="border-b border-default bg-(--ui-bg-elevated) text-left text-(--ui-text-dimmed)">
             <th class="px-4 py-3 font-medium">Name</th>
             <th class="px-4 py-3 font-medium">Item</th>
-            <th class="px-4 py-3 font-medium">Min</th>
-            <th class="px-4 py-3 font-medium">Max</th>
-            <th class="px-4 py-3 font-medium">Duration</th>
+            <th class="px-4 py-3 font-medium">Threshold</th>
             <th class="px-4 py-3 font-medium">Actions</th>
           </tr>
         </thead>
@@ -24,9 +22,7 @@
           >
             <td class="px-4 py-3 font-medium">{{ r.name }}</td>
             <td class="px-4 py-3">{{ r.item_name }}</td>
-            <td class="px-4 py-3">{{ r.threshold_min }}</td>
-            <td class="px-4 py-3">{{ r.threshold_max }}</td>
-            <td class="px-4 py-3">{{ r.duration }}s</td>
+            <td class="px-4 py-3">{{ r.item_threshold }}</td>
             <td class="px-4 py-3">
               <div class="flex gap-1">
                 <UButton icon="i-lucide-pencil" variant="ghost" size="xs" @click="openEdit(r)" />
@@ -47,16 +43,8 @@
           <UFormField label="Monitor Item" required class="mt-3">
             <USelect v-model="form.item_id" :items="items.map(i => ({ label: i.name, value: i.item_id }))" value-key="value" />
           </UFormField>
-          <div class="mt-3 grid grid-cols-2 gap-4">
-            <UFormField label="Min Threshold">
-              <UInput v-model.number="form.threshold_min" type="number" />
-            </UFormField>
-            <UFormField label="Max Threshold">
-              <UInput v-model.number="form.threshold_max" type="number" />
-            </UFormField>
-          </div>
-          <UFormField label="Duration (seconds)" class="mt-3">
-            <UInput v-model.number="form.duration" type="number" />
+          <UFormField label="Threshold" class="mt-3">
+            <UInput v-model.number="form.item_threshold" type="number" />
           </UFormField>
         </UForm>
       </template>
@@ -81,24 +69,20 @@ const items = ref<MonitorItem[]>([]);
 const showModal = ref(false);
 const editing = ref<MonitorRule | null>(null);
 const saving = ref(false);
-const form = reactive({ name: "", item_id: "", threshold_min: 0, threshold_max: 100, duration: 300 });
+const form = reactive({ name: "", item_id: "", item_threshold: 0 });
 
 function openCreate() {
   editing.value = null;
   form.name = "";
   form.item_id = items.value[0]?.item_id ?? "";
-  form.threshold_min = 0;
-  form.threshold_max = 100;
-  form.duration = 300;
+  form.item_threshold = 0;
   showModal.value = true;
 }
 function openEdit(r: MonitorRule) {
   editing.value = r;
   form.name = r.name;
-  form.item_id = r.item_id;
-  form.threshold_min = r.threshold_min;
-  form.threshold_max = r.threshold_max;
-  form.duration = r.duration;
+  form.item_id = r.item_id ?? "";
+  form.item_threshold = r.item_threshold;
   showModal.value = true;
 }
 async function save() {

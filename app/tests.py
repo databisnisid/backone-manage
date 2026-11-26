@@ -1574,6 +1574,7 @@ class MonitorMenuApiTests(TestCase):
         rule = MonitorRules.objects.get(name="Disk")
         self.assertEqual(rule.organization, self.org_a)
         self.assertEqual(rule.user, self.u_a)
+        self.assertEqual(r.json()["item_threshold"], 90)
 
     def test_operational_time_create_sets_owner_and_org(self):
         net = self.make_net("ot", self.org_a, self.u_a)

@@ -308,10 +308,7 @@ export interface MonitorRule {
   name: string;
   item_id: string | null;
   item_name: string | null;
-  threshold_min: number;
-  threshold_max: number;
-  duration: number;
-  organization_uuid: string | null;
+  item_threshold: number;
 }
 
 export interface MonitorItem {
