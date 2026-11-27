@@ -76,11 +76,15 @@
             <dl class="mt-3 grid grid-cols-2 gap-4 text-sm">
               <div>
                 <dt class="text-(--ui-text-dimmed)">First seen</dt>
-                <dd class="mt-0.5">{{ fmtDateTime(data.member.created_at) }}</dd>
+                <dd class="mt-0.5" :title="fmtDateTime(data.member.created_at)">
+                  {{ fmtRelative(data.member.created_at, now) }}
+                </dd>
               </div>
               <div>
                 <dt class="text-(--ui-text-dimmed)">Last update</dt>
-                <dd class="mt-0.5">{{ fmtDateTime(data.member.updated_at) }}</dd>
+                <dd class="mt-0.5" :title="fmtDateTime(data.member.updated_at)">
+                  {{ fmtRelative(data.member.updated_at, now) }}
+                </dd>
               </div>
               <div>
                 <dt class="text-(--ui-text-dimmed)">Online since</dt>
