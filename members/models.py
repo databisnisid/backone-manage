@@ -85,7 +85,6 @@ def get_member_peers_from_redis(member_id: str = "") -> dict:
     return result
 
 
-
 def _member_peers_dict(member_id: str, member_peers) -> dict:
     """Resolve a member's live peers: Redis (db1) first, then the local row.
     Resolved by member_id, never through the MemberPeers FK value alone,
@@ -572,7 +571,8 @@ class Members(models.Model):
     def member_status(self):
         peers = _member_peers_dict(self.member_id, self.peers)
 
-        if peers.get("paths"):
+        # if peers.get("paths"):
+        if peers:
             version = peers.get("version", "")
             latency = peers.get("latency")
 
