@@ -3,6 +3,18 @@ import type { NavigationMenuItem } from "@nuxt/ui";
 
 const auth = useAuthStore();
 const open = ref(false);
+const colorMode = useColorMode();
+const menuItems = computed(() => [
+  [{ type: "label", label: auth.orgName || (auth.isSuperuser ? "Superuser" : "Account") }],
+  [{
+    type: "checkbox",
+    label: "Dark mode",
+    icon: "i-lucide-moon",
+    checked: colorMode.value === "dark",
+    onUpdateChecked: (on: boolean) => { colorMode.preference = on ? "dark" : "light"; },
+  }],
+  [{ label: "Log out", icon: "i-lucide-log-out", onSelect: logout }],
+]);
 
 const links = computed(() => {
   const items: NavigationMenuItem[][] = [
@@ -73,7 +85,7 @@ async function logout() {
 
       <template #footer>
         <UDropdownMenu
-          :items="[[{ type: 'label', label: auth.orgName || (auth.isSuperuser ? 'Superuser' : 'Account') }], [{ label: 'Log out', icon: 'i-lucide-log-out', onSelect: logout }]]"
+          :items="menuItems"
           :content="{ align: 'center' }"
         >
           <UButton

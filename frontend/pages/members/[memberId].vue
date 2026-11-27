@@ -598,6 +598,8 @@ const lossClass = computed(() => {
   return loss > 5 ? "text-red-600" : loss > 1 ? "text-amber-600" : "text-emerald-600";
 });
 function donut(pct: number, name: string, color: string) {
+  // V91: canvas cannot inherit CSS vars, so the palette is chosen in JS.
+  const dark = colorMode.value === "dark";
   return {
     tooltip: { trigger: "item", formatter: "{b}: {c}%" },
     series: [
@@ -608,11 +610,18 @@ function donut(pct: number, name: string, color: string) {
         label: { show: false },
         data: [
           { value: pct, name: `${name} used`, itemStyle: { color } },
-          { value: 100 - pct, name: "Free", itemStyle: { color: "#e2e8f0" } },
+          { value: 100 - pct, name: "Free", itemStyle: { color: dark ? "#3f3f46" : "#e2e8f0" } },
         ],
       },
     ],
   };
+}
+
+const colorMode = useColorMode();
+
+function drawDonuts() {
+  if (chartEl.value) cpuChart.setOption(donut(cpuPct.value, "CPU", "#0ea5e9"));
+  if (memChartEl.value) memChart.setOption(donut(memPct.value, "Memory", "#8b5cf6"));
 }
 
 // Data is loaded during setup (top-level await), so the template is already
@@ -620,9 +629,10 @@ function donut(pct: number, name: string, color: string) {
 onMounted(async () => {
   await nextTick();
   if (!data.value?.mqtt) return;
-  if (chartEl.value) cpuChart.setOption(donut(cpuPct.value, "CPU", "#0ea5e9"));
-  if (memChartEl.value) memChart.setOption(donut(memPct.value, "Memory", "#8b5cf6"));
+  drawDonuts();
 });
+
+watch(() => colorMode.value, drawDonuts);
 
 onUnmounted(() => {
   cpuChart.dispose();

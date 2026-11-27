@@ -148,6 +148,33 @@ const props = withDefaults(
   { lat: null, lng: null, height: "h-[600px]", zoom: 15, single: false },
 );
 
+/** Google's classic night styling. Static on purpose: a cloud `mapId` would
+ *  need console-created config the SPA cannot ship (V91). */
+const DARK_MAP_STYLES: google.maps.MapTypeStyle[] = [
+  { elementType: "geometry", stylers: [{ color: "#242f3e" }] },
+  { elementType: "labels.text.stroke", stylers: [{ color: "#242f3e" }] },
+  { elementType: "labels.text.fill", stylers: [{ color: "#8a93a5" }] },
+  { featureType: "administrative.locality", elementType: "labels.text.fill", stylers: [{ color: "#d59563" }] },
+  { featureType: "poi", elementType: "labels.text.fill", stylers: [{ color: "#d59563" }] },
+  { featureType: "poi.park", elementType: "geometry", stylers: [{ color: "#263c3f" }] },
+  { featureType: "poi.park", elementType: "labels.text.fill", stylers: [{ color: "#6b9a76" }] },
+  { featureType: "road", elementType: "geometry", stylers: [{ color: "#38414e" }] },
+  { featureType: "road", elementType: "geometry.stroke", stylers: [{ color: "#212a37" }] },
+  { featureType: "road", elementType: "labels.text.fill", stylers: [{ color: "#9ca5b3" }] },
+  { featureType: "road.highway", elementType: "geometry", stylers: [{ color: "#746855" }] },
+  { featureType: "road.highway", elementType: "geometry.stroke", stylers: [{ color: "#1f2835" }] },
+  { featureType: "road.highway", elementType: "labels.text.fill", stylers: [{ color: "#f3d19c" }] },
+  { featureType: "transit", elementType: "geometry", stylers: [{ color: "#2f3948" }] },
+  { featureType: "transit.station", elementType: "labels.text.fill", stylers: [{ color: "#d59563" }] },
+  { featureType: "water", elementType: "geometry", stylers: [{ color: "#17263c" }] },
+  { featureType: "water", elementType: "labels.text.fill", stylers: [{ color: "#515c6d" }] },
+  { featureType: "water", elementType: "labels.text.stroke", stylers: [{ color: "#17263c" }] },
+];
+
+const colorMode = useColorMode();
+/** V91: applied at init and re-applied on flip, never by remounting the map. */
+const mapStyles = () => (colorMode.value === "dark" ? DARK_MAP_STYLES : []);
+
 /* ---- BackOne logo preload (canvas marker glyph) ---- */
 
 const logoImg = new Image();
@@ -397,6 +424,7 @@ async function loadMap() {
   map = new google.maps.Map(mapEl.value!, {
     center,
     zoom: props.single ? props.zoom : Number(config.public.mapZoom) || 13,
+    styles: mapStyles(),
   });
   if (props.single) {
     // Single-pin map: no clustering, so mount the marker directly. Without a
@@ -435,6 +463,12 @@ watch(
     else addMemberMarker({ lat: loc.lat, lng: loc.lng, name: "", member_id: "", color: "#0ea5e9" }).setMap(map);
   },
 );
+
+/* V91: a flip re-styles the live map in place. Remounting would refetch tiles
+ * and drop the user's viewport. */
+watch(() => colorMode.value, () => {
+  map?.setOptions({ styles: mapStyles() });
+});
 
 onMounted(async () => {
   const loggedIn = await requireAuth();

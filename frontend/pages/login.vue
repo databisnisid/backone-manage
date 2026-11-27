@@ -7,13 +7,13 @@
         <img src="/images/backone-logo.svg" alt="BackOne" class="w-40 h-40 opacity-90 drop-shadow-2xl object-contain animate-bounce" />
       </div>
 
-      <div class="w-full max-w-md bg-white rounded-lg shadow p-8">
+      <div class="w-full max-w-md bg-(--ui-bg) text-default rounded-lg shadow p-8">
         <!-- Backend selector -->
         <div class="mb-4">
-          <label class="block text-sm font-medium text-gray-700 mb-1">Server</label>
+          <label class="block text-sm font-medium text-default mb-1">Server</label>
           <select
             v-model="selectedUrl"
-            class="w-full border border-gray-300 rounded px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+            class="w-full border border-default bg-(--ui-bg) rounded px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary"
           >
             <option v-for="s in backend.servers" :key="s.url" :value="s.url">
               {{ s.label }} — {{ s.url }}
@@ -24,41 +24,41 @@
         <!-- Credentials -->
         <form @submit.prevent="handleLogin">
           <div class="mb-4">
-            <label class="block text-sm font-medium text-gray-700 mb-1">Username</label>
+            <label class="block text-sm font-medium text-default mb-1">Username</label>
             <input
               v-model="username"
               type="text"
               autocomplete="username"
-              class="w-full border border-gray-300 rounded px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+              class="w-full border border-default bg-(--ui-bg) rounded px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary"
               required
             />
           </div>
           <div class="mb-6">
-            <label class="block text-sm font-medium text-gray-700 mb-1">Password</label>
+            <label class="block text-sm font-medium text-default mb-1">Password</label>
             <input
               v-model="password"
               type="password"
               autocomplete="current-password"
-              class="w-full border border-gray-300 rounded px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+              class="w-full border border-default bg-(--ui-bg) rounded px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary"
               required
             />
           </div>
 
-          <div v-if="error" class="mb-4 text-red-600 text-sm">{{ error }}</div>
+          <div v-if="error" class="mb-4 text-red-600 dark:text-red-400 text-sm">{{ error }}</div>
           <div class="mb-4 flex items-center">
             <input
               id="remember-me"
               v-model="rememberMe"
               type="checkbox"
-              class="h-4 w-4 text-blue-600 border-gray-300 rounded focus:ring-blue-500"
+              class="h-4 w-4 text-primary border-default rounded focus:ring-primary"
             />
-            <label for="remember-me" class="ml-2 text-sm text-gray-600">Remember me</label>
+            <label for="remember-me" class="ml-2 text-sm text-muted">Remember me</label>
           </div>
 
           <button
             type="submit"
             :disabled="loading || !selectedUrl"
-            class="w-full bg-blue-600 text-white py-2 rounded text-sm font-medium hover:bg-blue-700 disabled:opacity-50"
+            class="w-full bg-primary text-inverted py-2 rounded text-sm font-medium hover:bg-primary/90 disabled:opacity-50"
           >
             {{ loading ? "Logging in..." : "Login" }}
           </button>
