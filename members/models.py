@@ -637,7 +637,8 @@ class Members(models.Model):
         # requirement — a peer with an active path is connected even before an
         # address is assigned, and member_status() already renders it DIRECT.
         peers = _member_peers_dict(self.member_id, self.peers)
-        return bool(peers.get("paths"))
+        # return bool(peers.get("paths"))
+        return bool(peers)
 
     is_online.short_description = _("BackOne Online")
 
