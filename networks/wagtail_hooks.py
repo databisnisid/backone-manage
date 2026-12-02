@@ -15,6 +15,8 @@ from accounts.customs import GroupOrganizationFilter
 # from wagtail.snippets.views.snippets import SnippetViewSet
 # from members.models import Members
 # from wagtail.contrib.modeladmin.views import InspectView
+from wagtail_modeladmin.views import EditView
+
 from .models import Networks, NetworkRoutes, NetworkRules
 from controllers.models import Controllers
 
@@ -207,8 +209,18 @@ class RestrictedFieldPanel(FieldPanel):
 """
 
 
+class NetworksEditView(EditView):
+    """V96: the route set is fixed at creation, so the edit page renders
+    `ip_address_networks` as text instead of a bound form field."""
+
+    def get_edit_handler(self):
+        edit_handler = self.model_admin.get_edit_handler(read_only_ip=True)
+        return edit_handler.bind_to_model(self.model_admin.model)
+
+
 class NetworksAdmin(ModelAdmin):
     model = Networks
+    edit_view_class = NetworksEditView
     inspect_view_enabled = settings.IS_INSPECT_ENABLED
     menu_label = "Networks"  # ditch this to use verbose_name_plural from model
     menu_icon = "link"  # change as required
@@ -231,7 +243,7 @@ class NetworksAdmin(ModelAdmin):
     permission_helper_class = NetworksPermissionHelper
 
     # def get_edit_handler(self, instance, request):
-    def get_edit_handler(self):
+    def get_edit_handler(self, read_only_ip=False):
         op_day_panels = [
             MultiFieldPanel(
                 [
@@ -251,7 +263,8 @@ class NetworksAdmin(ModelAdmin):
                 heading=_("Network Name and Description"),
             ),
             MultiFieldPanel(
-                [FieldPanel("ip_address_networks")], heading=_("IP Network")
+                [FieldPanel("ip_address_networks", read_only=read_only_ip)],
+                heading=_("IP Network"),
             ),
             MultiFieldPanel(
                 [FieldPanel("dns_domain"), FieldPanel("dns_servers")],
@@ -264,7 +277,8 @@ class NetworksAdmin(ModelAdmin):
                 heading=_("Network Name and Description"),
             ),
             MultiFieldPanel(
-                [FieldPanel("ip_address_networks")], heading=_("IP Network")
+                [FieldPanel("ip_address_networks", read_only=read_only_ip)],
+                heading=_("IP Network"),
             ),
             MultiFieldPanel(
                 [FieldPanel("dns_domain"), FieldPanel("dns_servers")],

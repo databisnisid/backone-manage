@@ -263,3 +263,29 @@ class NetworksDNSTests(TestCase):
             }
         )
         self.assertNotIn("dns", call.args[1])
+
+
+class NetworksEditFormTests(TestCase):
+    """V96: `ip_address_networks` is settable on create, read-only on edit."""
+
+    def form_fields(self, **kwargs):
+        from types import SimpleNamespace
+
+        from networks.models import Networks
+        from networks.wagtail_hooks import NetworksAdmin
+
+        user = SimpleNamespace(
+            is_superuser=False, organization=SimpleNamespace(is_no_org=True)
+        )
+        admin = NetworksAdmin()
+        with mock.patch("networks.wagtail_hooks.get_current_user", return_value=user):
+            handler = admin.get_edit_handler(**kwargs)
+        return handler.bind_to_model(Networks).get_form_class().base_fields
+
+    def test_edit_form_excludes_ip_networks(self):
+        fields = self.form_fields(read_only_ip=True)
+        self.assertNotIn("ip_address_networks", fields)
+        self.assertIn("dns_servers", fields)
+
+    def test_create_form_keeps_ip_networks(self):
+        self.assertIn("ip_address_networks", self.form_fields())
