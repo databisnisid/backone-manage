@@ -253,6 +253,10 @@ class NetworksAdmin(ModelAdmin):
             MultiFieldPanel(
                 [FieldPanel("ip_address_networks")], heading=_("IP Network")
             ),
+            MultiFieldPanel(
+                [FieldPanel("dns_domain"), FieldPanel("dns_servers")],
+                heading=_("DNS"),
+            ),
         ]
         superuser_panels = [
             MultiFieldPanel(
@@ -261,6 +265,10 @@ class NetworksAdmin(ModelAdmin):
             ),
             MultiFieldPanel(
                 [FieldPanel("ip_address_networks")], heading=_("IP Network")
+            ),
+            MultiFieldPanel(
+                [FieldPanel("dns_domain"), FieldPanel("dns_servers")],
+                heading=_("DNS"),
             ),
             MultiFieldPanel([FieldPanel("user")], heading=_("Network Owner")),
         ]

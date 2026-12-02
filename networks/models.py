@@ -14,7 +14,7 @@ from networks.rules_template import (
     validate_template_config,
 )
 from django.core.exceptions import ObjectDoesNotExist
-from ipaddress import ip_network
+from ipaddress import ip_address, ip_network
 from django.core.exceptions import ValidationError
 from django.conf import settings
 import json
@@ -78,6 +78,19 @@ class Networks(models.Model):
         null=True,
         help_text="Example: 192.168.0.0/24, 10.0.0.0/24",
     )
+    dns_domain = models.CharField(
+        _("DNS Domain"),
+        max_length=127,
+        blank=True,
+        help_text=_("Search domain pushed to members, e.g. corp.example.com"),
+    )
+    dns_servers = models.CharField(
+        _("DNS Servers"),
+        max_length=200,
+        blank=True,
+        help_text=_("Comma separated, max 4, IPv4 or IPv6"),
+    )
+
     """
     This auto assign is can be done later.
     """
@@ -200,6 +213,23 @@ class Networks(models.Model):
                         j += 1
                 data["routes"] = routes
 
+            # DNS: the controller merges the POST body over the stored config,
+            # so an omitted key keeps the old resolver. Send it when set, and
+            # send the explicit empty object only when the row had DNS before —
+            # a blank new row (import, re-entrant save from a post_save signal)
+            # must never wipe a resolver the controller already carries.
+            servers = self.dns_servers_list()
+            if self.dns_domain or servers:
+                data["dns"] = {"domain": self.dns_domain or "", "servers": servers}
+            elif self.pk:
+                previous = (
+                    Networks.objects.filter(pk=self.pk)
+                    .values_list("dns_domain", "dns_servers")
+                    .first()
+                )
+                if previous and (previous[0] or previous[1]):
+                    data["dns"] = {"domain": "", "servers": []}
+
             print("Network", self.network_id, data)
             result = zt.set_network(self.network_id, data)
             self.configuration = result
@@ -223,6 +253,23 @@ class Networks(models.Model):
                     {"ip_address_networks": _("IP Format is not correct!")}
                 )
 
+        servers = self.dns_servers_list()
+        if len(servers) > 4:
+            raise ValidationError(
+                {"dns_servers": _("At most 4 DNS servers are supported.")}
+            )
+        if len(self.dns_domain or "") > 127:
+            raise ValidationError(
+                {"dns_domain": _("DNS domain must be 127 characters or less.")}
+            )
+        for server in servers:
+            try:
+                ip_address(server)
+            except ValueError:
+                raise ValidationError(
+                    {"dns_servers": _("%(server)s is not a valid IP address.") % {"server": server}}
+                )
+
         if self.id:
             ctl_id = self.network_id[:10]
             ctl_config = to_dictionary(self.user.organization.controller.configuration)
@@ -230,6 +277,10 @@ class Networks(models.Model):
                 raise ValidationError(
                     _("Controller Miss Match! Network should be in same controllers")
                 )
+
+    def dns_servers_list(self):
+        """Configured resolvers, trimmed and without blanks."""
+        return [s.strip() for s in (self.dns_servers or "").split(",") if s.strip()]
 
     def ip_allocation(self):
         text = ""

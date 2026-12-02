@@ -1,6 +1,12 @@
+from unittest import mock
+
+from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.test import TestCase
 
+from accounts.models import Features, Organizations
+from controllers.models import Controllers
+from networks.models import Networks
 from networks.rules_template import (
     DEFAULT_RULE_ENTRIES,
     MAX_RULE_ENTRIES,
@@ -10,6 +16,12 @@ from networks.rules_template import (
 
 MEMBER = "0f1aacfd68"
 OTHER_MEMBER = "aabbccddee"
+
+FAKE_NETWORK = {
+    "nwid": "nwid_1",
+    "name": "net",
+    "routes": [{"target": "10.0.0.0/24", "via": None}],
+}
 
 
 def config(**overrides):
@@ -151,3 +163,103 @@ def _compile(text):
     finally:
         os.unlink(path)
     return json.loads(out)
+
+
+class NetworksDNSTests(TestCase):
+    """T28/T30: DNS fields validate hard and reach the controller only when set."""
+
+    @classmethod
+    def setUpTestData(cls):
+        features = Features.objects.create(name="Default", number_of_member=100)
+        with mock.patch.object(Controllers, "save", autospec=True):
+            org = Organizations(name="Org", features=features)
+            org.save()
+        with mock.patch(
+            "controllers.backend.Zerotier.status", return_value={"address": "a"}
+        ):
+            cls.controller = Controllers(name="ctl", uri="http://c:9993", token="t")
+            cls.controller.save()
+        cls.org = org
+        cls.user = get_user_model().objects.create_user(
+            username="owner", email="o@t.co", password="x", organization=org
+        )
+
+    def make_net(self, net=None, controller_config=None, **kwargs):
+        info = dict(FAKE_NETWORK, **(controller_config or {}))
+        with mock.patch("networks.models.Zerotier") as zt_cls:
+            zt = zt_cls.return_value
+            zt.list_networks.return_value = ["nwid_1"]
+            zt.get_network_info.return_value = info
+            zt.set_network.return_value = info
+            if net is None:
+                net = Networks(
+                    name="net",
+                    controller=self.controller,
+                    organization=self.org,
+                    user=self.user,
+                    network_id="nwid_1",
+                    **kwargs,
+                )
+            net.save()
+            return net, zt.set_network.call_args
+
+    def assert_invalid(self, field, **kwargs):
+        net = Networks(controller=self.controller, organization=self.org, **kwargs)
+        with self.assertRaises(ValidationError) as ctx:
+            net.clean()
+        self.assertIn(field, ctx.exception.message_dict)
+
+    def test_rejects_more_than_four_servers(self):
+        self.assert_invalid(
+            "dns_servers", dns_servers="1.1.1.1,8.8.8.8,9.9.9.9,8.8.4.4,1.0.0.1"
+        )
+
+    def test_rejects_port_suffix(self):
+        self.assert_invalid("dns_servers", dns_servers="1.1.1.1:53")
+
+    def test_rejects_out_of_range_ip(self):
+        self.assert_invalid("dns_servers", dns_servers="999.1.1.1")
+
+    def test_rejects_domain_over_127(self):
+        self.assert_invalid("dns_domain", dns_domain="a" * 128)
+
+    def test_accepts_four_servers_and_127_char_domain(self):
+        net = Networks(
+            controller=self.controller,
+            organization=self.org,
+            dns_domain="a" * 127,
+            dns_servers="1.1.1.1, 8.8.8.8 ,2606:4700:4700::1111,9.9.9.9",
+        )
+        net.clean()
+        self.assertEqual(len(net.dns_servers_list()), 4)
+
+    def test_save_pushes_dns_when_set(self):
+        _, call = self.make_net(
+            dns_domain="corp.example.com", dns_servers="1.1.1.1, 8.8.8.8"
+        )
+        self.assertEqual(
+            call.args[1]["dns"],
+            {"domain": "corp.example.com", "servers": ["1.1.1.1", "8.8.8.8"]},
+        )
+
+    def test_save_clears_existing_dns(self):
+        # Form flow: the row still holds DNS in the DB while the instance is blank.
+        net, _ = self.make_net(dns_domain="old.example.com", dns_servers="9.9.9.9")
+        net.dns_domain = ""
+        net.dns_servers = ""
+        _, call = self.make_net(
+            net=net,
+            controller_config={
+                "dns": {"domain": "old.example.com", "servers": ["9.9.9.9"]}
+            },
+        )
+        self.assertEqual(call.args[1]["dns"], {"domain": "", "servers": []})
+
+    def test_save_omits_dns_for_blank_row(self):
+        # A new/blank row must never wipe a resolver the controller already has.
+        _, call = self.make_net(
+            controller_config={
+                "dns": {"domain": "existing.example.com", "servers": ["9.9.9.9"]}
+            }
+        )
+        self.assertNotIn("dns", call.args[1])
