@@ -99,6 +99,7 @@
                 <UInput v-model="form.dns_servers" placeholder="e.g. 1.1.1.1, 8.8.8.8" maxlength="200" />
               </UFormField>
             </template>
+            <div v-if="formError" class="mb-3 rounded border border-error/40 bg-error/10 px-3 py-2 text-sm text-error">{{ formError }}</div>
             <div class="flex justify-end gap-2 pt-4">
               <UButton variant="outline" @click="modalOpen = false">Cancel</UButton>
               <UButton type="submit" :loading="saving">
@@ -114,6 +115,7 @@
 
 <script setup lang="ts">
 import type { Network, NetworkDetail } from "~/types/api";
+import { apiErrorText } from "~/utils/api";
 
 const networks = ref<Network[]>([]);
 const search = ref("");
@@ -137,6 +139,7 @@ const filteredNetworks = computed(() => {
 const modalOpen = ref(false);
 const editing = ref<NetworkDetail | null>(null);
 const saving = ref(false);
+const formError = ref("");
 const form = reactive({ name: "", description: "", ip_allocation: "", dns_domain: "", dns_servers: "" });
 
 function openCreate() {
@@ -146,6 +149,7 @@ function openCreate() {
   form.ip_allocation = "";
   form.dns_domain = "";
   form.dns_servers = "";
+  formError.value = "";
 }
 
 async function openEdit(n: Network) {
@@ -154,6 +158,9 @@ async function openEdit(n: Network) {
   form.description = n.description || "";
   form.ip_allocation = n.ip_allocation || "";
   modalOpen.value = true;
+  form.dns_domain = "";
+  form.dns_servers = "";
+  formError.value = "";
   const detail = await fetchNetworkDetail(n.network_id);
   editing.value = detail;
   form.dns_domain = detail.dns_domain || "";
@@ -161,6 +168,7 @@ async function openEdit(n: Network) {
 }
 
 async function submit() {
+  formError.value = "";
   saving.value = true;
   try {
     if (editing.value) {
@@ -179,6 +187,8 @@ async function submit() {
     }
     modalOpen.value = false;
     networks.value = await api<Network[]>("/api/app/networks/");
+  } catch (e) {
+    formError.value = apiErrorText(e);
   } finally {
     saving.value = false;
   }
