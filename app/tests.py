@@ -243,6 +243,66 @@ class AppApiMultiTenancyTests(TestCase):
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.json()["ip_allocation"], "10.0.0.0/24")
 
+    def test_dns_round_trip_through_the_spa_api(self):
+        """Detail exposes the row, PUT writes it, detail reads it back."""
+        net = self.make_net("E", self.org_a, self.u_a, 1)
+        Organizations.objects.filter(pk=self.org_a.pk).update(
+            controller=self.controller
+        )
+        Controllers.objects.filter(pk=self.controller.pk).update(
+            configuration='{"address": "%s"}' % net.network_id[:10]
+        )
+        self.client.force_login(self.admin)
+
+        with mock.patch("networks.models.Zerotier") as zt_cls:
+            zt_cls.return_value.list_networks.return_value = []
+            zt_cls.return_value.add_network.return_value = FAKE_NETWORK
+            zt_cls.return_value.get_network_info.return_value = FAKE_NETWORK
+            zt_cls.return_value.set_network.return_value = FAKE_NETWORK
+            r = self._put_net(
+                net,
+                {"name": "E", "dns_domain": "corp.example.com", "dns_servers": "1.1.1.1, 8.8.8.8"},
+            )
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(r.json()["dns_domain"], "corp.example.com")
+            self.assertEqual(r.json()["dns_servers"], "1.1.1.1, 8.8.8.8")
+
+            # the push is the reason the view exists: MySQL-less assert on the POST body
+            self.assertEqual(
+                zt_cls.return_value.set_network.call_args.args[1]["dns"],
+                {"domain": "corp.example.com", "servers": ["1.1.1.1", "8.8.8.8"]},
+            )
+
+        net.refresh_from_db()  # the view's save() re-derives network_id from the controller
+        r = self.client.get(reverse("app_network_detail", args=[net.network_id]))
+        self.assertEqual(r.json()["dns_domain"], "corp.example.com")
+        self.assertEqual(r.json()["dns_servers"], "1.1.1.1, 8.8.8.8")
+
+    def test_dns_validation_error_keeps_the_controller_config(self):
+        """V93 through the SPA API: a bad resolver is a 400 and no set_network."""
+        net = self.make_net("F", self.org_a, self.u_a, 1)
+        Organizations.objects.filter(pk=self.org_a.pk).update(
+            controller=self.controller
+        )
+        Controllers.objects.filter(pk=self.controller.pk).update(
+            configuration='{"address": "%s"}' % net.network_id[:10]
+        )
+        self.client.force_login(self.admin)
+
+        with mock.patch("networks.models.Zerotier") as zt_cls:
+            zt_cls.return_value.list_networks.return_value = []
+            zt_cls.return_value.get_network_info.return_value = FAKE_NETWORK
+            zt_cls.return_value.set_network.return_value = FAKE_NETWORK
+            r = self._put_net(
+                net, {"name": "F", "dns_servers": "1.1.1.1, 2.2.2.2, 3.3.3.3, 4.4.4.4, 5.5.5.5"}
+            )
+            self.assertEqual(r.status_code, 400)
+            self.assertIn("dns_servers", r.json()["error"])
+            zt_cls.return_value.set_network.assert_not_called()
+
+        net.refresh_from_db()
+        self.assertEqual(net.dns_servers, "")
+
 
 class AccessLogApiTests(TestCase):
     """T16: axes access history endpoint — V26, V27, V29, V30, V31."""

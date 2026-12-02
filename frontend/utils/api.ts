@@ -186,7 +186,7 @@ export function createNetwork(data: { name: string; description?: string; ip_all
   });
 }
 
-export function updateNetwork(networkId: string, data: { name?: string; description?: string; ip_allocation?: string }): Promise<NetworkDetail> {
+export function updateNetwork(networkId: string, data: { name?: string; description?: string; ip_allocation?: string; dns_domain?: string; dns_servers?: string }): Promise<NetworkDetail> {
   return api<NetworkDetail>(`/api/app/networks/${networkId}/update/`, {
     method: "PUT",
     body: JSON.stringify(data),

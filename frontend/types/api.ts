@@ -183,6 +183,8 @@ export interface NetworkDetail {
   name: string;
   description: string;
   ip_allocation: string;
+  dns_domain: string;
+  dns_servers: string;
   member_count: number;
   controller_name: string | null;
 }

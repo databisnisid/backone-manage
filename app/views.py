@@ -596,6 +596,8 @@ def network_detail(request, network_id):
         "name": net.name,
         "description": net.description,
         "ip_allocation": net.ip_address_networks or "",
+        "dns_domain": net.dns_domain or "",
+        "dns_servers": net.dns_servers or "",
         "member_count": Members.objects.filter(network=net).count(),
         "controller_name": net.controller.name if net.controller else None,
     })
@@ -660,6 +662,10 @@ def network_update(request, network_id):
                 {"error": {"ip_allocation": ["Cannot be changed after creation."]}},
                 status=400,
             )
+    if "dns_domain" in body:
+        net.dns_domain = (body["dns_domain"] or "").strip()
+    if "dns_servers" in body:
+        net.dns_servers = (body["dns_servers"] or "").strip()
 
     try:
         net.full_clean()
@@ -676,6 +682,8 @@ def network_update(request, network_id):
         "name": net.name,
         "description": net.description,
         "ip_allocation": net.ip_address_networks or "",
+        "dns_domain": net.dns_domain or "",
+        "dns_servers": net.dns_servers or "",
     })
 
 

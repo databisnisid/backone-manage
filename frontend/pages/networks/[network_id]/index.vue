@@ -25,6 +25,8 @@
             <div><span class="text-(--ui-text-dimmed)">Description:</span> {{ net.description || "—" }}</div>
             <div><span class="text-(--ui-text-dimmed)">CIDR:</span> <span class="font-mono">{{ net.ip_allocation || "—" }}</span></div>
             <div><span class="text-(--ui-text-dimmed)">Members:</span> {{ net.member_count }}</div>
+            <div><span class="text-(--ui-text-dimmed)">DNS Domain:</span> <span class="font-mono">{{ net.dns_domain || "—" }}</span></div>
+            <div><span class="text-(--ui-text-dimmed)">DNS Servers:</span> <span class="font-mono">{{ net.dns_servers || "—" }}</span></div>
           </div>
         </div>
 

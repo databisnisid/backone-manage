@@ -91,6 +91,14 @@
             <UFormField label="IP Allocation (CIDR)" name="ip_allocation">
               <UInput v-model="form.ip_allocation" placeholder="e.g. 10.0.0.0/24" :disabled="!!editing" />
             </UFormField>
+            <template v-if="editing">
+              <UFormField label="DNS Domain" name="dns_domain">
+                <UInput v-model="form.dns_domain" placeholder="e.g. corp.example.com" maxlength="127" />
+              </UFormField>
+              <UFormField label="DNS Servers" name="dns_servers" help="Comma separated, max 4, IPv4 or IPv6">
+                <UInput v-model="form.dns_servers" placeholder="e.g. 1.1.1.1, 8.8.8.8" maxlength="200" />
+              </UFormField>
+            </template>
             <div class="flex justify-end gap-2 pt-4">
               <UButton variant="outline" @click="modalOpen = false">Cancel</UButton>
               <UButton type="submit" :loading="saving">
@@ -129,22 +137,27 @@ const filteredNetworks = computed(() => {
 const modalOpen = ref(false);
 const editing = ref<NetworkDetail | null>(null);
 const saving = ref(false);
-const form = reactive({ name: "", description: "", ip_allocation: "" });
+const form = reactive({ name: "", description: "", ip_allocation: "", dns_domain: "", dns_servers: "" });
 
 function openCreate() {
   editing.value = null;
   form.name = "";
   form.description = "";
   form.ip_allocation = "";
-  modalOpen.value = true;
+  form.dns_domain = "";
+  form.dns_servers = "";
 }
 
-function openEdit(n: Network) {
+async function openEdit(n: Network) {
   editing.value = n as unknown as NetworkDetail;
   form.name = n.name;
   form.description = n.description || "";
   form.ip_allocation = n.ip_allocation || "";
   modalOpen.value = true;
+  const detail = await fetchNetworkDetail(n.network_id);
+  editing.value = detail;
+  form.dns_domain = detail.dns_domain || "";
+  form.dns_servers = detail.dns_servers || "";
 }
 
 async function submit() {
@@ -154,6 +167,8 @@ async function submit() {
       await updateNetwork(editing.value.network_id, {
         name: form.name,
         description: form.description,
+        dns_domain: form.dns_domain,
+        dns_servers: form.dns_servers,
       });
     } else {
       await createNetwork({
