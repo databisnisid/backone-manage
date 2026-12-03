@@ -1,10 +1,16 @@
 <script setup lang="ts">
-
 const colorMode = useColorMode();
 const color = computed(() => (colorMode.value === "dark" ? "#1b1718" : "white"));
+const branding = useBrandingStore();
 
+// Non-blocking: the shell paints with fallbacks, then the reactive getters
+// below swap in the branded assets — no reload, no bundle write (§V99).
+branding.ensureInit();
+
+const brandTitle = computed(() => branding.title ?? "BackOne");
 useHead({
-  link: [{ rel: "icon", type: "image/svg+xml", href: "/images/backone-logo.svg" }],
+  titleTemplate: (title?: string) => (title ? `${title} · ${brandTitle.value}` : brandTitle.value),
+  link: [{ rel: "icon", href: computed(() => branding.favicon) }],
   meta: [
     { charset: "utf-8" },
     { name: "viewport", content: "width=device-width, initial-scale=1" },

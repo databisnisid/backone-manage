@@ -42,6 +42,7 @@ urlpatterns = [
     path("zabbix-configs/<int:zc_id>/", views.zabbix_configs_detail, name="app_zabbix_configs_detail"),
     path("licenses/", views.licenses_list, name="app_licenses"),
     path("licenses/upload/", views.license_upload, name="app_license_upload"),
+    path("branding/", views.branding, name="app_branding"),
     path("licenses/<int:lic_id>/", views.license_detail, name="app_license_detail"),
     path("licenses/download/<int:lic_id>/", views.license_download, name="app_license_download"),
     path("headscale-users/", views.headscale_users, name="app_headscale_users"),

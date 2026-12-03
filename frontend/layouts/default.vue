@@ -3,6 +3,7 @@ import type { NavigationMenuItem } from "@nuxt/ui";
 
 const auth = useAuthStore();
 const open = ref(false);
+const branding = useBrandingStore();
 const colorMode = useColorMode();
 const menuItems = computed(() => [
   [{ type: "label", label: auth.orgName || (auth.isSuperuser ? "Superuser" : "Account") }],
@@ -70,9 +71,9 @@ async function logout() {
       <template #header="{ collapsed }">
         <NuxtLink to="/" class="flex items-center gap-2 px-2 py-1 font-semibold">
           <span class="flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-md bg-(--ui-elevated)">
-            <img src="/images/backone-logo.svg" alt="BackOne" class="h-7 w-7 object-contain" />
+            <img :src="branding.logoDashboard" :alt="branding.title ?? 'BackOne'" class="h-7 w-7 object-contain" />
           </span>
-          <span v-if="!collapsed" class="text-sm">BackOne</span>
+          <span v-if="!collapsed" class="truncate text-sm">{{ branding.title ?? "BackOne" }}</span>
         </NuxtLink>
       </template>
 

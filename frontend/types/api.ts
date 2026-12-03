@@ -1,5 +1,12 @@
 // API types — mirror app/views.py response shapes (prepare_data + enrichment)
 
+export interface Branding {
+  title: string | null;
+  logo_url: string | null;
+  logo_dashboard_url: string | null;
+  favicon_url: string | null;
+}
+
 export interface MeResponse {
   user: { id: number; username: string; name_or_email: string };
   organization: {

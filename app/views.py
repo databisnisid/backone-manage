@@ -2002,11 +2002,15 @@ ORG_IMAGE_EXTENSIONS = ("png", "jpg", "jpeg", "gif", "webp", "ico")
 MAX_ORG_IMAGE_UPLOAD = 2 * 1024 * 1024
 
 
-def _org_image_json(img):
-    return None if img is None else {"id": img.id, "url": img.file.url}
+def _org_image_json(img, request):
+    # Absolute: the SPA is a separate origin, a relative /media/ path would
+    # resolve against it and 404 (§T73 image slots).
+    if img is None:
+        return None
+    return {"id": img.id, "url": request.build_absolute_uri(img.file.url)}
 
 
-def _org_json(o):
+def _org_json(o, request):
     return {
         "id": o.id,
         "name": o.name,
@@ -2025,9 +2029,9 @@ def _org_json(o):
              "site_name": o.site.site_name}
             if o.site_id else None
         ),
-        "logo": _org_image_json(o.logo),
-        "logo_dashboard": _org_image_json(o.logo_dashboard),
-        "favicon": _org_image_json(o.favicon),
+        "logo": _org_image_json(o.logo, request),
+        "logo_dashboard": _org_image_json(o.logo_dashboard, request),
+        "favicon": _org_image_json(o.favicon, request),
         "devices": [{
             "id": d.id,
             "name": d.name,
@@ -2062,6 +2066,42 @@ def _org_reference_counts(o):
         if n:
             counts[f"{rel.related_model._meta.label}.{rel.field.name}"] = n
     return counts
+
+
+def _branding_site(request):
+    """Request host -> `Site`, then the default fallback (§V97).
+
+    Never `.get()`: `Organizations.site` is `OneToOne` today, but a relaxed
+    constraint must degrade to `None`, not to `MultipleObjectsReturned` -> 500.
+    """
+    host = request.get_host().split(":")[0].lower()
+    return (
+        Site.objects.filter(hostname=host).first()
+        or Site.objects.filter(is_default_site=True).first()
+    )
+
+
+@never_cache
+def branding(request):
+    """Unauthenticated white-label payload (§V97, §V98).
+
+    No `@login_required`: the SPA renders its login screen from this. Display
+    fields only - an org id/uuid/controller here is tenant enumeration.
+    """
+    if request.method != "GET":
+        return JsonResponse({"error": "method not allowed"}, status=405)
+    site = _branding_site(request)
+    org = Organizations.objects.filter(site=site).first() if site else None
+    payload = {"title": (site.site_name or None) if site else None}
+    for field in ORG_IMAGE_FIELDS:
+        image = getattr(org, field) if org else None
+        # Absolute: the SPA would resolve a relative path against its own origin.
+        payload[f"{field}_url"] = (
+            request.build_absolute_uri(image.file.url) if image else None
+        )
+    response = JsonResponse(payload)
+    response["Cache-Control"] = "no-store"
+    return response
 
 
 def _apply_org_body(o, body, creating):
@@ -2114,8 +2154,25 @@ def _apply_org_body(o, body, creating):
                 err["site"] = ["Site already bound to another organization."]
             else:
                 o.site_id = v
+    # §T71: `site_name` rides on the organization body but lands on the bound
+    # `Site`; validated here so a bad value never reaches the write below.
+    if "site_name" in body:
+        name = body["site_name"]
+        if not isinstance(name, str) or not name.strip():
+            err["site_name"] = ["Required."]
+        elif len(name.strip()) > 255:
+            err["site_name"] = ["Must be 255 characters or fewer."]
+        elif o.site_id is None:
+            err["site_name"] = ["Organization has no site."]
     return err or None
 
+
+def _save_org(o, body):
+    """Persist the organization plus any `site_name` in one transaction (§T71)."""
+    with transaction.atomic():  # savepoint: a duplicate name must not poison the tx
+        o.save()
+        if "site_name" in body:
+            Site.objects.filter(pk=o.site_id).update(site_name=body["site_name"].strip())
 
 @login_required
 @never_cache
@@ -2124,7 +2181,7 @@ def organizations_devices(request):
     if not request.user.is_superuser:
         return JsonResponse({"error": "forbidden"}, status=403)
     if request.method == "GET":
-        return JsonResponse([_org_json(o) for o in _org_qs()], safe=False)
+        return JsonResponse([_org_json(o, request) for o in _org_qs()], safe=False)
     if request.method != "POST":
         return JsonResponse({"error": "method not allowed"}, status=405)
     body = _json_body(request)
@@ -2135,11 +2192,10 @@ def organizations_devices(request):
     if err:
         return JsonResponse({"error": err}, status=400)
     try:
-        with transaction.atomic():  # savepoint: duplicate name must not poison the tx
-            o.save()
+        _save_org(o, body)
     except IntegrityError:
         return JsonResponse({"error": {"name": ["Already exists."]}}, status=400)
-    return JsonResponse(_org_json(_org_qs().get(pk=o.pk)), status=201)
+    return JsonResponse(_org_json(_org_qs().get(pk=o.pk), request), status=201)
 
 
 @login_required
@@ -2152,7 +2208,7 @@ def organizations_detail(request, org_id):
     if o is None:
         return JsonResponse({"error": "not found"}, status=404)
     if request.method == "GET":
-        return JsonResponse(_org_json(_org_qs().get(pk=o.pk)))
+        return JsonResponse(_org_json(_org_qs().get(pk=o.pk), request))
     if request.method == "DELETE":
         counts = _org_reference_counts(o)
         if counts:
@@ -2170,11 +2226,10 @@ def organizations_detail(request, org_id):
         if err:
             return JsonResponse({"error": err}, status=400)
         try:
-            with transaction.atomic():  # savepoint: rename collision must not poison the tx
-                o.save()
+            _save_org(o, body)
         except IntegrityError:
             return JsonResponse({"error": {"name": ["Already exists."]}}, status=400)
-        return JsonResponse(_org_json(_org_qs().get(pk=o.pk)))
+        return JsonResponse(_org_json(_org_qs().get(pk=o.pk), request))
     return JsonResponse({"error": "method not allowed"}, status=405)
 
 
@@ -2217,7 +2272,7 @@ def organizations_image(request, org_id, field):
     image.save()
     setattr(o, field, image)
     o.save()
-    return JsonResponse(_org_image_json(image), status=201)
+    return JsonResponse(_org_image_json(image, request), status=201)
 
 
 def _group_save(g, members):

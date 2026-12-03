@@ -1915,3 +1915,85 @@ class OrganizationApiTests(TestCase):
             self._json("post", url, {**body, "hostname": "example.com"}).status_code, 400,
         )
         self.assertEqual(self._json("post", url, {**body, "port": 8080}).status_code, 201)
+
+
+class BrandingApiTests(TestCase):
+    """§V97-V99: host-resolved, unauthenticated, display-only branding."""
+
+    @classmethod
+    def setUpTestData(cls):
+        from wagtail.models import Site
+
+        cls.features = Features.objects.create(name="Tier", number_of_member=10)
+        cls.org = Organizations(name="Acme", features=cls.features)
+        cls.org.save()
+        cls.default = Site.objects.get(is_default_site=True)
+        cls.site = Site.objects.create(
+            hostname="brand.test", port=80, site_name="Acme Cloud",
+            root_page=cls.default.root_page,
+        )
+        cls.org.site = cls.site
+        cls.org.save()
+
+    def test_unauthenticated_host_resolution(self):
+        r = self.client.get(reverse("app_branding"), HTTP_HOST="brand.test")
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("no-store", r["Cache-Control"])
+        self.assertEqual(
+            set(r.json()), {"title", "logo_url", "logo_dashboard_url", "favicon_url"},
+        )
+        self.assertEqual(r.json()["title"], "Acme Cloud")
+        self.assertIsNone(r.json()["logo_url"])
+
+    def test_port_stripped_and_case_insensitive(self):
+        r = self.client.get(reverse("app_branding"), HTTP_HOST="BRAND.TEST:8443")
+        self.assertEqual(r.json()["title"], "Acme Cloud")
+
+    def test_unknown_host_falls_back_to_default_site(self):
+        r = self.client.get(reverse("app_branding"), HTTP_HOST="unknown.test")
+        self.assertEqual(r.status_code, 200)
+        # Default site carries no site_name and no bound org: all null, no leak.
+        self.assertEqual(r.json()["title"], None)
+        self.assertIsNone(r.json()["logo_url"])
+
+    def test_no_reference_or_hostname_leak(self):
+        body = self.client.get(reverse("app_branding"), HTTP_HOST="brand.test").json()
+        self.assertNotIn("id", body)
+        self.assertNotIn("uuid", body)
+        self.assertNotIn("hostname", body)
+
+    @override_settings(MEDIA_ROOT="/tmp/opencode/brand-media-test")
+    def test_image_urls_absolute(self):
+        self.client.force_login(User.objects.create_superuser("root", "r@t.co", "x"))
+        self.client.post(
+            reverse("app_organizations_image", args=[self.org.id, "logo"]),
+            {"file": SimpleUploadedFile("logo.png", PNG_BYTES)},
+        )
+        r = self.client.get(reverse("app_branding"), HTTP_HOST="brand.test")
+        self.assertTrue(r.json()["logo_url"].startswith("http://brand.test/"))
+
+    def test_post_method_not_allowed(self):
+        r = self.client.post(reverse("app_branding"))
+        self.assertEqual(r.status_code, 405)
+
+    def test_patch_org_site_name(self):
+        admin = User.objects.create_superuser("root2", "r2@t.co", "x")
+        self.client.force_login(admin)
+        url = reverse("app_organizations_detail", args=[self.org.id])
+        body = {"site_name": "Renamed Brand"}
+        r = self.client.patch(url, json.dumps(body), content_type="application/json")
+        self.assertEqual(r.status_code, 200)
+        self.site.refresh_from_db()
+        self.assertEqual(self.site.site_name, "Renamed Brand")
+
+        # Length cap and no-site rejection.
+        bad = {"site_name": "x" * 256}
+        r = self.client.patch(url, json.dumps(bad), content_type="application/json")
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("site_name", r.json()["error"])
+
+        self.org.site = None
+        self.org.save()
+        r = self.client.patch(url, json.dumps(body), content_type="application/json")
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("site_name", r.json()["error"])

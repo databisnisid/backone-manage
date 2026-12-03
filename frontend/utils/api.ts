@@ -22,7 +22,7 @@ export function apiErrorText(e: unknown): string {
 }
 
 import { useBackendStore } from "~/stores/backend";
-import type { Controller, WebFilter, WebFilterOrg, WebFilterMember, ZabbixConfig, MonitorRule, MonitorItem, MonitorHistoryRow, HSUser, HSNode, HSPreauthkey, LicenseItem, OrgWithDevices, GroupOrg, SiteItem } from "~/types/api";
+import type { Controller, WebFilter, WebFilterOrg, WebFilterMember, ZabbixConfig, MonitorRule, MonitorItem, MonitorHistoryRow, HSUser, HSNode, HSPreauthkey, LicenseItem, OrgWithDevices, GroupOrg, SiteItem, Branding } from "~/types/api";
 import type { Route, NetworkDetail, NetworkRules, AccessLogs, MemberWritable, ControllerMemberOption, MqttTelemetryRow, RuleMode, RuleValidation, RuleCheatsheet, TemplateConfig } from "~/types/api";
 // csrftoken cookie lives on the backend domain — invisible to this cross-origin
 // CSRF token: read from X-CSRFToken header on any backend response.
@@ -398,6 +398,11 @@ export function fetchSites(): Promise<SiteItem[]> {
 }
 export function createSite(data: { hostname: string; port: number; site_name: string }): Promise<SiteItem> {
   return api<SiteItem>("/api/app/sites/", { method: "POST", body: JSON.stringify(data) });
+}
+
+// -- Branding (unauthenticated, first fetch) --
+export function fetchBranding(): Promise<Branding> {
+  return api<Branding>("/api/app/branding/");
 }
 
 // -- Access history --

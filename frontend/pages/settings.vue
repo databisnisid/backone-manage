@@ -54,6 +54,7 @@ const navItems = computed(() => {
       { label: "Devices", icon: "i-lucide-smartphone", to: "/settings/devices" },
       { label: "Organizations", icon: "i-lucide-building-2", to: "/settings/organizations" },
       { label: "Group Organizations", icon: "i-lucide-network", to: "/settings/group-organizations" },
+      { label: "Branding", icon: "i-lucide-palette", to: "/settings/branding" },
     );
   }
   return items;

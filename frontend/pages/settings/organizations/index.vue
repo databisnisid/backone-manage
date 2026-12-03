@@ -65,6 +65,9 @@
           <UFormField label="Site">
             <USelect v-model="form.site" :items="siteOptions" value-key="value" placeholder="None" />
           </UFormField>
+          <UFormField v-if="form.site" label="Site name (brand title)">
+            <UInput v-model="form.site_name" placeholder="Nexus Network" maxlength="255" />
+          </UFormField>
           <UFormField label="No-org tenant">
             <USwitch v-model="form.is_no_org" />
           </UFormField>
@@ -162,13 +165,14 @@ const form = reactive<{
   features: number | null;
   controller: number | null;
   site: number | null;
+  site_name: string;
   is_no_org: boolean;
-}>({ name: "", features: null, controller: null, site: null, is_no_org: false });
+}>({ name: "", features: null, controller: null, site: null, site_name: "", is_no_org: false });
 
 function openCreate() {
   editing.value = null;
   newSite.value = null;
-  Object.assign(form, { name: "", features: null, controller: null, site: null, is_no_org: false });
+  Object.assign(form, { name: "", features: null, controller: null, site: null, site_name: "", is_no_org: false });
   showModal.value = true;
 }
 
@@ -180,7 +184,7 @@ function openEdit(org: OrgWithDevices) {
     features: org.features?.id ?? null,
     controller: org.controller?.id ?? null,
     site: org.site?.id ?? null,
-    is_no_org: org.is_no_org,
+    site_name: org.site?.site_name ?? "",
   });
   showModal.value = true;
 }
@@ -210,6 +214,8 @@ async function save() {
       controller: form.controller,
       site: form.site,
       is_no_org: form.is_no_org,
+      // §T71: the brand title lives on the bound Site, not on Organizations.
+      ...(form.site && form.site_name.trim() ? { site_name: form.site_name.trim() } : {}),
     };
     const saved = editing.value
       ? await updateOrganization(editing.value.id, body)
