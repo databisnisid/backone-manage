@@ -71,6 +71,14 @@
                     size="xs"
                     @click="openEdit(n)"
                   />
+                  <UButton
+                    v-if="n.network_id"
+                    icon="i-lucide-qr-code"
+                    variant="ghost"
+                    size="xs"
+                    aria-label="QR code"
+                    @click="openQr(n)"
+                  />
                 </td>
               </tr>
             </tbody>
@@ -109,6 +117,11 @@
           </UForm>
         </template>
       </UModal>
+      <NetworkQrModal
+        v-model:open="qrOpen"
+        :network-id="qrNetwork?.network_id || ''"
+        :label="qrNetwork?.name"
+      />
     </template>
   </UDashboardPanel>
 </template>
@@ -119,6 +132,12 @@ import { apiErrorText } from "~/utils/api";
 
 const networks = ref<Network[]>([]);
 const search = ref("");
+const qrOpen = ref(false);
+const qrNetwork = ref<Network | null>(null);
+function openQr(n: Network) {
+  qrNetwork.value = n;
+  qrOpen.value = true;
+}
 const auth = useAuthStore();
 await requireAuth();
 if (auth.loggedIn) {

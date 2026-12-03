@@ -21,7 +21,18 @@
         <!-- Network info -->
         <div v-if="net" class="rounded-lg border border-default bg-(--ui-bg) p-4">
           <div class="grid grid-cols-2 gap-4 text-sm">
-            <div><span class="text-(--ui-text-dimmed)">Network ID:</span> <span class="font-mono">{{ net.network_id }}</span></div>
+            <div class="flex items-center gap-1">
+              <span class="text-(--ui-text-dimmed)">Network ID:</span>
+              <span class="font-mono">{{ net.network_id }}</span>
+              <UButton
+                v-if="net.network_id"
+                icon="i-lucide-qr-code"
+                variant="ghost"
+                size="xs"
+                aria-label="QR code"
+                @click="qrOpen = true"
+              />
+            </div>
             <div><span class="text-(--ui-text-dimmed)">Description:</span> {{ net.description || "—" }}</div>
             <div><span class="text-(--ui-text-dimmed)">CIDR:</span> <span class="font-mono">{{ net.ip_allocation || "—" }}</span></div>
             <div><span class="text-(--ui-text-dimmed)">Members:</span> {{ net.member_count }}</div>
@@ -81,6 +92,11 @@
           </UForm>
         </template>
       </UModal>
+      <NetworkQrModal
+        v-model:open="qrOpen"
+        :network-id="net?.network_id || ''"
+        :label="net?.name"
+      />
     </template>
   </UDashboardPanel>
 </template>
@@ -99,6 +115,7 @@ if (!loggedIn) {
 
 const net = ref<NetworkDetail | null>(null);
 const routes = ref<Route[]>([]);
+const qrOpen = ref(false);
 
 if (loggedIn) {
   net.value = await fetchNetworkDetail(networkId);

@@ -4,6 +4,7 @@
 
 Dedicated Nuxt 4 (Vue 3) SPA frontend. Dashboard, map, telemetry, network views. **CRUD for**: Networks (Routes + Rules), Members (list + detail + Peers + Mqtt telemetry), Controllers, and all Settings tables (Features, Licenses, WebFilters, ZabbixConfigs, MonitorItems/Rules, OperationalTime, HS_Users/Nodes/Preauthkeys, Devices). Separate Docker container, always. Multi-tenant org-scoped. Wagtail admin untouched. Django serves auth + API. Multi-backend white-label: user picks backend from dropdown on login, frontend routes all API calls to that selected backend.
 Telemetry has its own read-only list page `/mqtt` — one row per `Mqtt` record the viewer's org can see, newest first, with a **telemetry freshness** badge (fresh/stale from `Mqtt.updated_at`), never a member-presence claim (V34).
+Networks also carry a QR of their raw `network_id` (Wagtail parity) on the list and detail pages (V35).
 
 ## §C Constraints
 
@@ -40,6 +41,12 @@ Telemetry has its own read-only list page `/mqtt` — one row per `Mqtt` record 
 - **Session cookie flags**: Backend must set `SESSION_COOKIE_SAMESITE = "None"` + `SESSION_COOKIE_SECURE = True` and `CSRF_COOKIE_SAMESITE = "None"` + `CSRF_COOKIE_SECURE = True` so the session survives cross-origin.
 - **Backend memory**: Frontend remembers last-selected backend in `localStorage` so returning users skip the dropdown.
 - **Backend down**: If selected backend is unreachable, show error on login. No retry, no auto-fallback to another backend.
+- **Network QR**: payload is the raw `network_id`, byte-exact — no URL, no prefix, no whitespace. Rendered client-side in the SPA from the `network_id` the list/detail response already carries (`uqr.renderSVG`); no backend endpoint, no image round trip, no `django-qr-code` call from the SPA.
+- `uqr` is a direct dependency pinned `^0.1.3` (already hoisted at `frontend/node_modules/uqr` as a `listhen` transitive); no other QR library.
+- One shared component `frontend/components/NetworkQrModal.vue` used by both surfaces; no second render path.
+- QR is parity, not replacement: Wagtail's `Networks.qr_network_id` column and its `/networks/qr_code/<network_id>/` page are untouched.
+- QR is ungated — no `features.*` check, matching the ungated Wagtail column.
+- QR modules stay black on white in both themes: the SVG sits on its own white surface inside the modal (a themed QR can drop below scannable contrast).
 
 ## §I Interact
 
@@ -47,6 +54,7 @@ Frontend surfaces:
 - Nuxt 4.5.2 SPA at root `/` on own domain (`fe.nexus.manage.backone.cloud`), served by separate Docker container (nginx static)
 - Standalone login page on frontend domain with backend selector dropdown
 - Dashboard layout (`UDashboardPanel` + `UDashboardNavbar` + `UDashboardSidebar`) with nav for: Dashboard, Members, Networks, Controllers, Settings (sub-pages for Features, Licenses, WebFilters, Zabbix, Monitor, Headscale, Devices)
+- Networks list + detail: `NetworkQrModal` (`uqr.renderSVG`, ~240 px) showing the raw `network_id` with a copy button — opened from a row action on `/networks` and from a button beside `Network ID:` on `/networks/<network_id>`; no request beyond the payload the page already fetched
 - All API calls routed to selected backend via absolute URL
 
 Backend config:
@@ -133,6 +141,11 @@ Auth handshake: Cross-domain session cookie via `credentials: "include"`. CSRF t
 - V32. Routes GET response includes `gateway_member_name`: backend resolves `Members.objects.filter(network=net, ip_address=gateway).first()`. Match → member.name. No match → raw gateway IP string as-is. Null gateway → null. Resolution scoped to same network only (no cross-network lookup).
 - V33. `ip_allocation` (Networks.ip_address_networks) immutable after create: `network_update` PUT rejects a value differing from DB with 400 field error before `full_clean()`; frontend edit modal disables the input. Rationale: CIDR change desyncs existing ZT routes/members.
 - V34. `/mqtt` reports **telemetry freshness, never member presence**: payload field `is_fresh` (elapsed `< ONLINE_STATUS_DELAY`), UI labels "fresh"/"stale". No `is_online` key on telemetry rows — the numeric `is_online` on member rows (`frontend/types/api.ts:34`) keeps its presence meaning. Rationale in SPEC.md V60: hourly DB sync vs live ZeroTier paths, plus the `backone`/`nexus:*` Redis prefix mismatch that makes the Redis telemetry path always miss.
+- V35. The QR encodes the row's `network_id` exactly: `uqr.renderSVG(network_id)` with no prefix, URL wrapper, or whitespace — the same string Wagtail's `{% qr_from_text network_id %}` (`networks/templates/networks/qr_network_id.html`) renders, so a scan pastes into ZeroTier/Headscale unchanged.
+- V36. The QR surface is read-only: it renders from `network_id` already present in the list/detail response, issues no request, and reaches no `save()`/`delete()` path — no `Networks.save()`/`Members.save()` side effect can originate from it.
+- V37. The QR SVG enters the DOM only as a `data:image/svg+xml` URI on an `<img>` — never `v-html`, never an interpolation of `network_id` into markup. `uqr` encodes the payload into modules and copies none of it: `renderSVG("<img src=x onerror=alert(1)>")` contains no `onerror`, and the output is only `<svg xmlns=… viewBox=…><rect/><path d="…"/></svg>`.
+- V38. Copy is best-effort on secure origins only: the control is bound/rendered only when `navigator.clipboard` exists, so a non-secure LAN preview shows no button rather than an unhandled `TypeError`.
+- V39. A blank `network_id` renders no QR: both affordances are gated on a truthy id, because `renderSVG("")` returns a valid code of the empty string (measured 4267 chars) instead of throwing, and `Networks.network_id` is a plain `CharField` (`networks/models.py:55`) whose value is written unvalidated from the controller (`controllers/workers.py:168`).
 
 ## §T Tasks
 
@@ -197,6 +210,7 @@ Auth handshake: Cross-domain session cookie via `credentials: "include"`. CSRF t
 | T65 | x | Backend + Frontend: show `gateway_member_name` in routes GET response — backend resolves gateway IP → member name in same network (match → name, no match → raw IP, null → null); frontend displays in Gateway column | V32 |
 | T66 | x | Backend + Frontend: `ip_allocation` immutability — PUT guard returns 400 field error when value differs from DB; edit modal disables input; regression tests in `app/tests.py` | V33 |
 | T67 | x | Frontend: `/mqtt` page `frontend/pages/mqtt.vue` — member name linking to `/members/<member_id>`, member ID, hostname, IP, release, uptime, freshness badge, updated; client-side search over name/member_id/hostname/IP; nav entry after Members; fetcher in `frontend/utils/api.ts`, row interface with `is_fresh: boolean` in `frontend/types/api.ts`. Verified in `nuxt dev`: 2 seeded rows (1 fresh, 1 stale), search narrowed to 1 of 2, member link `/members/mb-scatter-1` | V34 |
+| T68 | x | Frontend: `frontend/components/NetworkQrModal.vue` (`uqr.renderSVG`, 240 px, `network_id` in `font-mono` + copy button) opened from a `i-lucide-qr-code` action in `frontend/pages/networks/index.vue` rows and a button beside `Network ID:` in `frontend/pages/networks/[network_id]/index.vue`; one page-level modal instance per page (ref-driven, like the edit modal at `index.vue:82`), not one per row; both triggers `v-if="network_id"`; SVG injected as `<img src="data:image/svg+xml,…">`; copy button rendered only when `navigator.clipboard` exists; `uqr` `^0.1.3` added to `frontend/package.json` via `npm install uqr@^0.1.3` so `package-lock.json` gets its root-prod edge (the package is already locked at `node_modules/uqr` as a non-dev `listhen` transitive; `@nuxt/ui` ships no QR component). Verified in the built SPA (`npm run generate` output served with a local `config.json`) through Chromium: row action opened `QR — Net-Test`, the `img` rendered 240×240 on its white surface, and the extracted `src` SVG rasterized to 480 px decoded back to `nw-e2e-001` (jsQR); `renderSVG("<img src=x onerror=alert(1)>")` emits only `svg`/`rect`/`path` tags. `npm run typecheck` unchanged at 163 errors, all vendored `venv/` templates, none in `frontend/` | V35,V36,V37,V38,V39 |
 
 ## §B Bugs
 
