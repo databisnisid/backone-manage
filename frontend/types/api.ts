@@ -47,6 +47,8 @@ export interface Member {
   problem_string: string;
   is_new: number;
   is_authorized: number;
+  // V100: null when the controller record answers nothing usable (V102).
+  quantum: { ready: boolean; version: string } | null;
   ssh_url?: string | null;
   web_url?: string | null;
   network_id: string;
@@ -104,6 +106,7 @@ export interface MemberDetailInfo {
   is_problem: number;
   lat: number | null;
   lng: number | null;
+  quantum: { ready: boolean; version: string } | null;
 }
 
 export interface TelemetryResponse {

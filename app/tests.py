@@ -1997,3 +1997,217 @@ class BrandingApiTests(TestCase):
         r = self.client.patch(url, json.dumps(body), content_type="application/json")
         self.assertEqual(r.status_code, 400)
         self.assertIn("site_name", r.json()["error"])
+
+# ---------------------------------------------------------------------------
+# §V100-V105: quantum badge derived from the cached controller record.
+# ---------------------------------------------------------------------------
+from controllers.workers import zt_synchronize_member_peers
+from members.models import MemberPeers
+from members.utils import quantum_status
+
+FAKE_STATUS_QUANTUM = {"address": "fake00000000"}
+FAKE_PEERS_QUANTUM = {"address": "peer1", "paths": [{"address": "10.0.0.1"}]}
+FAKE_NETWORK_QUANTUM = {"nwid": "nwid", "name": "net", "routes": []}
+
+
+class QuantumStatusTests(TestCase):
+    def test_two_part_major_ready(self):
+        self.assertEqual(
+            quantum_status("{'vMajor': 2, 'vMinor': 4}"),
+            {"ready": True, "version": "2.4"},
+        )
+
+    def test_full_triple_ready(self):
+        self.assertEqual(
+            quantum_status("{'vMajor': 2, 'vMinor': 0, 'vRev': 4}"),
+            {"ready": True, "version": "2.0.4"},
+        )
+
+    def test_json_double_quoted_record(self):
+        self.assertEqual(
+            quantum_status('{"vMajor": 1, "vMinor": 14, "vRev": 1}'),
+            {"ready": False, "version": "1.14.1"},
+        )
+
+    def test_major_one_is_classic(self):
+        self.assertEqual(
+            quantum_status("{'vMajor': 1, 'vMinor': 14, 'vRev': 1}"),
+            {"ready": False, "version": "1.14.1"},
+        )
+
+    def test_no_usable_version_answers_none(self):
+        for record in (
+            "{'vMajor': -1, 'vMinor': -1, 'vRev': -1}",
+            "{'vMinor': 14, 'vRev': 1}",
+            "{'vMajor': 'two'}",
+            "{'vMajor': True}",
+            "",
+            None,
+            "{bad",
+            "[]",
+            "'just a string'",
+        ):
+            self.assertIsNone(quantum_status(record), record)
+
+    def test_non_int_minor_stops_the_triple(self):
+        # A -1/None minor is "never reported", not part of the version string.
+        for record in (
+            "{'vMajor': 2, 'vMinor': -1, 'vRev': 3}",
+            "{'vMajor': 2, 'vMinor': None}",
+        ):
+            self.assertEqual(
+                quantum_status(record), {"ready": True, "version": "2"}, record
+            )
+
+
+class _Seeded(TestCase):
+    """Base: org + controller + superuser + network, controller fully mocked."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.features = Features.objects.create(name="Q", number_of_member=100)
+        with mock.patch.object(Controllers, "save", autospec=True):
+            cls.org = Organizations(name="QOrg", features=cls.features)
+            cls.org.save()
+        with mock.patch(
+            "controllers.backend.Zerotier.status", return_value=FAKE_STATUS_QUANTUM
+        ):
+            cls.controller = Controllers(
+                name="ctl", uri="http://controller:9993", token="tok"
+            )
+            cls.controller.save()
+        cls.admin = User.objects.create_superuser(
+            username="qadmin", email="q@t.co", password="x", organization=cls.org
+        )
+        with mock.patch("networks.models.Zerotier") as zt_cls:
+            zt = zt_cls.return_value
+            zt.list_networks.return_value = []
+            zt.add_network.return_value = dict(FAKE_NETWORK_QUANTUM, nwid="nwid_q")
+            zt.get_network_info.return_value = FAKE_NETWORK_QUANTUM
+            zt.set_network.return_value = FAKE_NETWORK_QUANTUM
+            cls.net = Networks(
+                name="q",
+                controller=cls.controller,
+                organization=cls.org,
+                user=cls.admin,
+                network_id="nwid_q",
+            )
+            cls.net.save()
+
+    def make_member(self, member_id, configuration):
+        with mock.patch("members.models.Zerotier") as zt_cls:
+            zt = zt_cls.return_value
+            zt.set_member.return_value = {"status": 1, "authorized": True}
+            zt.get_member_peers.return_value = FAKE_PEERS_QUANTUM
+            member = Members(
+                name=member_id,
+                member_id=member_id,
+                network=self.net,
+                ipaddress="10.0.0.1",
+            )
+            member.save()
+        Members.objects.filter(pk=member.pk).update(configuration=configuration)
+        member.refresh_from_db()
+        return member
+
+
+class QuantumPayloadTests(_Seeded):
+    """The list and telemetry payloads carry quantum without renaming keys."""
+
+    def test_list_carries_quantum_and_keeps_legacy_keys(self):
+        self.make_member("qn-a", "{'vMajor': 2, 'vMinor': 0, 'vRev': 4}")
+        self.make_member("qn-b", "{'vMajor': 1, 'vMinor': 14, 'vRev': 1}")
+        self.client.force_login(self.admin)
+        with mock.patch.object(Members, "is_online", autospec=True, return_value=True):
+            r = self.client.get(reverse("app_members"))
+        self.assertEqual(r.status_code, 200)
+        rows = {m["member_id"]: m for m in r.json()}
+        self.assertEqual(rows["qn-a"]["quantum"], {"ready": True, "version": "2.0.4"})
+        self.assertEqual(rows["qn-b"]["quantum"], {"ready": False, "version": "1.14.1"})
+        # V105: the old keys the legacy /api/members/* consumer reads are intact.
+        for key in (
+            "id",
+            "name",
+            "member_id",
+            "address",
+            "ipaddress",
+            "lat",
+            "lng",
+            "is_online",
+            "is_problem",
+            "problem_string",
+            "is_new",
+            "is_authorized",
+        ):
+            self.assertIn(key, rows["qn-a"])
+
+    def test_telemetry_carries_quantum_without_controller_call(self):
+        member = self.make_member("qn-c", "{'vMajor': 2, 'vMinor': 1, 'vRev': 0}")
+        self.client.force_login(self.admin)
+        with mock.patch.object(
+            Members, "is_online", autospec=True, return_value=True
+        ), mock.patch("controllers.backend.Zerotier.get_member_info") as info:
+            r = self.client.get(reverse("app_member_telemetry", args=[member.member_id]))
+            info.assert_not_called()
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(
+            r.json()["member"]["quantum"], {"ready": True, "version": "2.1.0"}
+        )
+
+    def test_unreadable_record_is_null_not_an_error(self):
+        self.make_member("qn-d", "{bad")
+        self.client.force_login(self.admin)
+        with mock.patch.object(Members, "is_online", autospec=True, return_value=True):
+            r = self.client.get(reverse("app_members"))
+        self.assertEqual(r.status_code, 200)
+        rows = {m["member_id"]: m for m in r.json()}
+        self.assertIsNone(rows["qn-d"]["quantum"])
+
+
+class QuantumWorkerTests(_Seeded):
+    """V103: the peer sync pass refreshes configuration from the controller."""
+
+    def test_stale_record_is_corrected_to_the_controller_triple(self):
+        member = self.make_member("qw-a", "{'vMajor': -1, 'vMinor': -1, 'vRev': -1}")
+        with mock.patch("controllers.workers.Zerotier") as zt_cls:
+            zt = zt_cls.return_value
+            zt.get_member_peers.return_value = FAKE_PEERS_QUANTUM
+            zt.get_member_info.return_value = {
+                "id": "qw-a",
+                "vMajor": 2,
+                "vMinor": 0,
+                "vRev": 4,
+            }
+            zt_synchronize_member_peers()
+        member.refresh_from_db()
+        self.assertEqual(
+            quantum_status(member.configuration), {"ready": True, "version": "2.0.4"}
+        )
+
+    def test_failed_fetch_leaves_the_previous_record_untouched(self):
+        member = self.make_member("qw-b", "{'vMajor': 1, 'vMinor': 14, 'vRev': 1}")
+        with mock.patch("controllers.workers.Zerotier") as zt_cls:
+            zt = zt_cls.return_value
+            zt.get_member_peers.return_value = FAKE_PEERS_QUANTUM
+            zt.get_member_info.return_value = {"status": 0}
+            zt_synchronize_member_peers()
+        member.refresh_from_db()
+        self.assertEqual(
+            quantum_status(member.configuration),
+            {"ready": False, "version": "1.14.1"},
+        )
+
+    def test_failed_peer_fetch_skips_the_record_and_the_row(self):
+        member = self.make_member("qw-c", "{'vMajor': 1}")
+        before = MemberPeers.objects.get(member_id="qw-c").peers
+        with mock.patch("controllers.workers.Zerotier") as zt_cls:
+            zt = zt_cls.return_value
+            zt.get_member_peers.return_value = {"status": 0}
+            zt_synchronize_member_peers()
+            zt.get_member_info.assert_not_called()
+        member.refresh_from_db()
+        self.assertEqual(
+            quantum_status(member.configuration), {"ready": False, "version": "1"}
+        )
+        # The rejected fetch wrote nothing: the row Members.save() seeded stands.
+        self.assertEqual(MemberPeers.objects.get(member_id="qw-c").peers, before)

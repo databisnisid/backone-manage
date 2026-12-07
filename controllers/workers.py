@@ -282,9 +282,18 @@ def zt_synchronize_member_peers(network=None):
         member_peer.peers = peers
         # save_base: skip MemberPeers.save()'s redundant controller fetch
         member_peer.save_base(raw=False)
+        fields = {}
         if member.peers_id != member_peer.id:
+            fields["peers"] = member_peer
+        # V103: refresh the cached controller record on the same pass, so
+        # `quantum` never reads a frozen snapshot. A rejection here leaves the
+        # previous value alone (a failed fetch is no evidence either way).
+        info = zt.get_member_info(member.network.network_id, member.member_id)
+        if not _zt_failed(info):
+            fields["configuration"] = info
+        if fields:
             # .update() avoids Members.save()'s controller round-trip
-            Members.objects.filter(pk=member.pk).update(peers=member_peer)
+            Members.objects.filter(pk=member.pk).update(**fields)
     print(localtime(), "DONE - Synchronize Member Peers")
 
 

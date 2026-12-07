@@ -47,16 +47,34 @@
                 <td class="px-4 py-3 font-mono text-xs text-(--ui-text-dimmed)">{{ m.member_id }}</td>
                 <td class="px-4 py-3 font-mono text-xs text-(--ui-text-dimmed)">{{ m.ipaddress || "—" }}</td>
                 <td class="px-4 py-3">
-                  <UBadge
-                    :color="m.is_online ? 'success' : 'neutral'"
-                    variant="subtle"
-                    size="sm"
-                  >
-                    <template #leading>
-                      <span :class="['size-1.5 rounded-full', m.is_online ? 'bg-emerald-500' : 'bg-gray-400']" />
-                    </template>
-                    {{ m.is_online ? "online" : "offline" }}
-                  </UBadge>
+                  <div class="flex flex-wrap items-center gap-1">
+                    <UBadge
+                      :color="m.is_online ? 'success' : 'neutral'"
+                      variant="subtle"
+                      size="sm"
+                    >
+                      <template #leading>
+                        <span :class="['size-1.5 rounded-full', m.is_online ? 'bg-emerald-500' : 'bg-gray-400']" />
+                      </template>
+                      {{ m.is_online ? "online" : "offline" }}
+                    </UBadge>
+                    <!-- V102: no badge without a usable version. -->
+                    <UBadge
+                      v-if="m.quantum"
+                      :color="m.quantum.ready ? 'success' : 'neutral'"
+                      variant="subtle"
+                      size="sm"
+                      :title="`ZeroTier ${m.quantum.version}`"
+                    >
+                      <template #leading>
+                        <UIcon
+                          :name="m.quantum.ready ? 'i-lucide-atom' : 'i-lucide-lock'"
+                          class="size-3.5"
+                        />
+                      </template>
+                      {{ m.quantum.ready ? "Quantum Ready" : "Classic" }}
+                    </UBadge>
+                  </div>
                 </td>
                 <td class="w-px whitespace-nowrap px-4 py-3">
                   <div class="flex items-center justify-center gap-1">

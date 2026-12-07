@@ -1,8 +1,36 @@
+from config.utils import to_dictionary
 from .models import Members
 from time import mktime
 from django.utils import timezone
 from django.conf import settings
 from datetime import timedelta
+
+
+def quantum_status(configuration):
+    """Post-quantum capability from the controller's cached member record (V100).
+
+    Pure: no controller call, no DB. `vMajor` is the node's own ZeroTier build
+    as the controller last reported it, so 2.x means PQC-capable and 1.x does
+    not. Anything unreadable answers None -- a bad row renders no badge rather
+    than asserting "classic" on no evidence (V102), and never a 500 (V105).
+    """
+    try:
+        record = to_dictionary(configuration) if configuration else None
+    except Exception:
+        return None
+    if not isinstance(record, dict):
+        return None
+    major = record.get("vMajor")
+    # -1 is the controller's "never reported", not a version (V102).
+    if not isinstance(major, int) or isinstance(major, bool) or major < 1:
+        return None
+    parts = [major]
+    for key in ("vMinor", "vRev"):
+        value = record.get(key)
+        if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+            break
+        parts.append(value)
+    return {"ready": major >= 2, "version": ".".join(str(p) for p in parts)}
 
 
 def get_unique_members(members):

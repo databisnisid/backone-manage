@@ -55,6 +55,27 @@
                 <dd class="mt-0.5">{{ data.member.is_online ? "online" : "offline" }}</dd>
               </div>
               <div>
+                <dt class="text-(--ui-text-dimmed)">Security</dt>
+                <dd class="mt-0.5">
+                  <UBadge
+                    v-if="data.member.quantum"
+                    :color="data.member.quantum.ready ? 'success' : 'neutral'"
+                    variant="subtle"
+                    size="sm"
+                    :title="`ZeroTier ${data.member.quantum.version}`"
+                  >
+                    <template #leading>
+                      <UIcon
+                        :name="data.member.quantum.ready ? 'i-lucide-atom' : 'i-lucide-lock'"
+                        class="size-3.5"
+                      />
+                    </template>
+                    {{ data.member.quantum.ready ? "Quantum Ready" : "Classic" }}
+                  </UBadge>
+                  <span v-else>—</span>
+                </dd>
+              </div>
+              <div>
                 <dt class="text-(--ui-text-dimmed)">Network</dt>
                 <dd class="mt-0.5 font-mono text-xs">{{ data.member.network?.name || data.member.network?.network_id || "—" }}</dd>
               </div>

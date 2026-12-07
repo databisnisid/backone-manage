@@ -12,7 +12,7 @@ from django.utils import timezone
 
 # from .models import Members, Mqtt
 from .models import Members
-from .utils import get_unique_members
+from .utils import get_unique_members, quantum_status
 from problems.models import MemberProblems
 from .serializers import MembersSerializers
 
@@ -97,6 +97,8 @@ def prepare_data(members, members_problems):
         member_geo["problem_string"] = problem_string
         member_geo["is_new"] = 1 if is_new(member) else 0
         member_geo["is_authorized"] = 1 if member.is_authorized else 0
+        # V100/V105: appended key, never a rename of what /api/members/* reads.
+        member_geo["quantum"] = quantum_status(member.configuration)
         new_members.append(member_geo)
 
     return randomize_coordinate(new_members)

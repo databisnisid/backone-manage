@@ -21,6 +21,7 @@ from django.utils.text import slugify
 
 from members.models import Members, MemberPeers
 from members.views import prepare_data
+from members.utils import quantum_status
 from members.permissions import member_write_denial
 from networks.models import Networks, NetworkRoutes
 from controllers.models import Controllers
@@ -304,6 +305,8 @@ def member_telemetry(request, member_id):
             "is_problem": 1 if problems.exists() else 0,
             "lat": _parse_lat_lng(member.location)[0],
             "lng": _parse_lat_lng(member.location)[1],
+            # V100/V104: same helper as the list, never a second formula.
+            "quantum": quantum_status(member.configuration),
         },
         "mqtt": None,
         "problems": [
