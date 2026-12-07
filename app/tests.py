@@ -303,6 +303,44 @@ class AppApiMultiTenancyTests(TestCase):
         net.refresh_from_db()
         self.assertEqual(net.dns_servers, "")
 
+    def test_create_network_succeeds_without_prefilled_auto_fields(self):
+        """POST create must not full_clean() fields that save() fills in."""
+        Organizations.objects.filter(pk=self.org_a.pk).update(
+            controller=self.controller
+        )
+        self.client.force_login(self.u_a)
+        with mock.patch("networks.models.Zerotier") as zt_cls:
+            zt_cls.return_value.list_networks.return_value = []
+            zt_cls.return_value.add_network.return_value = dict(FAKE_NETWORK, nwid="nwid_new")
+            zt_cls.return_value.get_network_info.return_value = FAKE_NETWORK
+            zt_cls.return_value.set_network.return_value = FAKE_NETWORK
+            r = self.client.post(
+                reverse("app_network_create"),
+                data=json.dumps({"name": "New", "ip_allocation": "10.9.0.0/24"}),
+                content_type="application/json",
+            )
+        self.assertEqual(r.status_code, 201, r.content)
+        self.assertEqual(r.json()["network_id"], "nwid_new")
+        net = Networks.objects.get(network_id="nwid_new")
+        self.assertEqual(net.organization, self.org_a)
+        self.assertEqual(net.ip_address_networks, "10.9.0.0/24")
+
+    def test_create_network_rejects_bad_cidr(self):
+        """Bad ip_allocation is a 400 before any controller call."""
+        Organizations.objects.filter(pk=self.org_a.pk).update(
+            controller=self.controller
+        )
+        self.client.force_login(self.u_a)
+        with mock.patch("networks.models.Zerotier") as zt_cls:
+            r = self.client.post(
+                reverse("app_network_create"),
+                data=json.dumps({"name": "Bad", "ip_allocation": "10.0.0.0/99"}),
+                content_type="application/json",
+            )
+            self.assertEqual(r.status_code, 400)
+            self.assertIn("ip_allocation", r.json()["error"])
+            zt_cls.return_value.add_network.assert_not_called()
+
 
 class AccessLogApiTests(TestCase):
     """T16: axes access history endpoint — V26, V27, V29, V30, V31."""

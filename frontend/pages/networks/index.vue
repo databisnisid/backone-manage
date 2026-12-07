@@ -169,6 +169,7 @@ function openCreate() {
   form.dns_domain = "";
   form.dns_servers = "";
   formError.value = "";
+  modalOpen.value = true;
 }
 
 async function openEdit(n: Network) {

@@ -4,6 +4,7 @@ import hashlib
 import json
 import logging
 import re
+from ipaddress import ip_network
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -617,17 +618,25 @@ def network_create(request):
 
     name = body.get("name", "").strip()
     description = body.get("description", "").strip()
-    ip_allocation = body.get("ip_allocation", "").strip()
+    ip_allocation = body.get("ip_allocation", "").strip().replace(" ", "")
 
     if not name:
         return JsonResponse({"error": {"name": ["This field is required."]}}, status=400)
 
-    net = Networks(name=name, description=description, ip_address_networks=ip_allocation or None)
-    try:
-        net.full_clean()
-    except ValidationError as e:
-        return JsonResponse({"error": e.message_dict}, status=400)
+    # network_id, user, organization and controller are filled in by Networks.save(),
+    # so a full_clean() here always fails on those auto-filled fields. Validate the
+    # user-supplied parts only.
+    if ip_allocation:
+        try:
+            for cidr in ip_allocation.split(","):
+                ip_network(cidr)
+        except ValueError:
+            return JsonResponse(
+                {"error": {"ip_allocation": ["Invalid CIDR, e.g. 10.0.0.0/24"]}},
+                status=400,
+            )
 
+    net = Networks(name=name, description=description, ip_address_networks=ip_allocation or None)
     try:
         net.save()
     except Exception as e:
