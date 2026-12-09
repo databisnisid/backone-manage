@@ -6,11 +6,9 @@
 become a second, laxer door into the same writes.
 
 The admin is deliberately odd: a superuser is denied creating and editing a
-tenant network, and denied the route writes, because it is a platform
-operator, not a tenant. The SPA keeps that carve-out for create/edit/rules-edit
-(V107) and the route denial too (V110). The admin helpers keep their own
-`is_superuser` line in front of the module call, because that denial is
-surface-specific.
+tenant network, and denied the route writes, because it is a platform operator,
+not a tenant. The SPA answers the same way (V107) - the operator grant it used
+to carry is gone, so the two surfaces cannot disagree again.
 
 Every `can_*` returns `(allowed, rule)`; `rule` is the machine-readable code
 the 403 body carries (`{"error": ..., "rule": ...}`), `None` when allowed.
@@ -24,6 +22,7 @@ QUOTA_EXCEEDED = "quota_exceeded"
 NO_ORGANIZATION = "no_organization"
 NO_FEATURES = "no_features"
 SUPERUSER_NO_ROUTE_WRITE = "superuser_no_route_write"
+SUPERUSER_NO_NETWORK_WRITE = "superuser_no_network_write"
 ROUTE_WITHOUT_GATEWAY = "route_without_gateway"
 
 
@@ -48,27 +47,29 @@ def _network_quota_ok(user):
 
 
 def can_add_network(user):
-    # V107: the superuser carve-out is ordered before every other check.
-    if user.is_superuser:
-        return True, None
     if _org_missing(user):
         return False, NO_ORGANIZATION
-    if not user.has_perm("networks.add_networks"):
-        return False, PERM_MISSING
+    # V107: the operator org is `is_no_org`, so its license never validates and
+    # its quota may read as exhausted; answer the role before either, or the
+    # operator reads a rule about the license when the denial is about the role.
+    if user.is_superuser:
+        return False, SUPERUSER_NO_NETWORK_WRITE
     if not _network_quota_ok(user):
         return False, (
             NO_FEATURES if user.organization.features is None else QUOTA_EXCEEDED
         )
+    if not user.has_perm("networks.add_networks"):
+        return False, PERM_MISSING
     if not is_license_valid(user):
         return False, LICENSE_INVALID
     return True, None
 
 
 def can_change_network(user, obj=None):
-    if user.is_superuser:
-        return True, None
     if _org_missing(user):
         return False, NO_ORGANIZATION
+    if user.is_superuser:
+        return False, SUPERUSER_NO_NETWORK_WRITE
     if not user.has_perm("networks.change_networks"):
         return False, PERM_MISSING
     if not is_license_valid(user):
@@ -77,7 +78,6 @@ def can_change_network(user, obj=None):
 
 
 def can_add_route(user):
-    # V110: no superuser carve-out — the admin denies it too.
     if user.is_superuser:
         return False, SUPERUSER_NO_ROUTE_WRITE
     if _org_missing(user):
@@ -106,10 +106,10 @@ def can_delete_route(user, obj=None):
 
 
 def can_edit_rules(user):
-    # V113: no superuser denial here — the SPA allows it, and the admin helper
-    # applies its own `is_superuser` line first.
     if _org_missing(user):
         return False, NO_ORGANIZATION
+    if user.is_superuser:
+        return False, SUPERUSER_NO_NETWORK_WRITE
     if not user.has_perm("networks.change_networkrules"):
         return False, PERM_MISSING
     if not is_license_valid(user):

@@ -63,8 +63,6 @@ class NetworksPermissionHelper(PermissionHelper):
 
     def user_can_create(self, user):
         # SPEC V106: one rule set, two surfaces.
-        if user.is_superuser:
-            return False
         return can_add_network(user)[0]
 
     def user_can_delete_obj(self, user, obj):
@@ -80,8 +78,6 @@ class NetworksPermissionHelper(PermissionHelper):
         return result
 
     def user_can_edit_obj(self, user, obj):
-        if user.is_superuser:
-            return False
         return can_change_network(user, obj)[0]
 
 
@@ -101,8 +97,6 @@ class NetworkRulesPermissionHelper(PermissionHelper):
         return False
 
     def user_can_edit_obj(self, user, obj):
-        if user.is_superuser:
-            return False
         return can_edit_rules(user)[0]
 
 

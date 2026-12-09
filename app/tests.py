@@ -230,7 +230,7 @@ class AppApiMultiTenancyTests(TestCase):
         Networks.objects.filter(pk=net.pk).update(
             ip_address_networks="10.0.0.0/24"
         )
-        self.client.force_login(self.admin)
+        self.client.force_login(self.u_a)
 
         r = self._put_net(
             net, {"name": "C", "ip_allocation": "192.168.1.0/24"}
@@ -256,7 +256,7 @@ class AppApiMultiTenancyTests(TestCase):
             configuration='{"address": "%s"}' % net.network_id[:10]
         )
 
-        self.client.force_login(self.admin)
+        self.client.force_login(self.u_a)
 
         with mock.patch("networks.models.Zerotier") as zt_cls:
             zt_cls.return_value.list_networks.return_value = []
@@ -275,7 +275,7 @@ class AppApiMultiTenancyTests(TestCase):
         Controllers.objects.filter(pk=self.controller.pk).update(
             configuration='{"address": "%s"}' % net.network_id[:10]
         )
-        self.client.force_login(self.admin)
+        self.client.force_login(self.u_a)
 
         with mock.patch("networks.models.Zerotier") as zt_cls:
             zt_cls.return_value.list_networks.return_value = []
@@ -310,7 +310,7 @@ class AppApiMultiTenancyTests(TestCase):
         Controllers.objects.filter(pk=self.controller.pk).update(
             configuration='{"address": "%s"}' % net.network_id[:10]
         )
-        self.client.force_login(self.admin)
+        self.client.force_login(self.u_a)
 
         with mock.patch("networks.models.Zerotier") as zt_cls:
             zt_cls.return_value.list_networks.return_value = []
@@ -479,30 +479,39 @@ class NetworkWritePermissionTests(TestCase):
         route.save()
         return route
 
-    def test_superuser_creates_and_edits_networks(self):
+    def test_superuser_denied_create_and_edit(self):
+        """V107: the SPA answers as the Wagtail modeladmin does — no operator write."""
         self.client.force_login(self.admin)
         r = self.client.post(
             reverse("app_network_create"),
             data=json.dumps({"name": "RootNet"}),
             content_type="application/json",
         )
-        self.assertEqual(r.status_code, 201, r.content)
+        self.assertEqual(r.status_code, 403, r.content)
+        self.assertEqual(r.json()["rule"], "superuser_no_network_write")
         r = self.client.put(
-            reverse("app_network_update", args=[r.json()["network_id"]]),
+            reverse("app_network_update", args=[self.net.network_id]),
             data=json.dumps({"name": "RootNet2"}),
             content_type="application/json",
         )
-        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.status_code, 403, r.content)
+        self.assertEqual(r.json()["rule"], "superuser_no_network_write")
 
-    def test_superuser_rules_put_allowed_but_routes_denied(self):
+    def test_superuser_rules_denied_read_still_allowed(self):
         self.client.force_login(self.admin)
         r = self.client.put(
             reverse("app_network_rules", args=[self.net.network_id]),
             data=json.dumps({"mode": "custom", "rules_definition": "accept;"}),
             content_type="application/json",
         )
+        self.assertEqual(r.status_code, 403, r.content)
+        self.assertEqual(r.json()["rule"], "superuser_no_network_write")
+        # V113: the read keeps answering, so the panel still renders.
+        r = self.client.get(reverse("app_network_rules", args=[self.net.network_id]))
         self.assertEqual(r.status_code, 200, r.content)
 
+    def test_superuser_routes_denied(self):
+        self.client.force_login(self.admin)
         r = self.client.post(
             reverse("app_network_routes", args=[self.net.network_id]),
             data=json.dumps({"ip_network": "10.6.0.0/24"}),
@@ -628,6 +637,17 @@ class NetworkWritePermissionTests(TestCase):
         self.assertTrue(body["networks"]["add"])
         self.assertTrue(body["networks"]["rules_edit"])
         self.assertIsNone(body["networks"]["reasons"]["add"])
+
+    def test_me_denies_the_operator_every_network_write(self):
+        """V107: no operator carve-out left for the SPA buttons to read."""
+        self.client.force_login(self.admin)
+        networks = self.client.get(reverse("app_me")).json()["networks"]
+        self.assertFalse(networks["add"])
+        self.assertFalse(networks["change"])
+        self.assertFalse(networks["rules_edit"])
+        self.assertFalse(networks["routes_add"])
+        self.assertFalse(networks["routes_delete"])
+        self.assertEqual(networks["reasons"]["add"], "superuser_no_network_write")
 
     def test_perm_present_but_license_invalid_is_denied(self):
         with mock.patch(
