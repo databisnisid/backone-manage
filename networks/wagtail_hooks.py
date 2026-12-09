@@ -31,6 +31,13 @@ from crum import get_current_user
 # from wagtail.snippets.models import register_snippet
 # from wagtail.snippets.views.snippets import SnippetViewSet
 from licenses.utils import is_license_valid
+from .permissions import (
+    can_add_network,
+    can_add_route,
+    can_change_network,
+    can_delete_route,
+    can_edit_rules,
+)
 from accounts.models import GroupOrganizations
 
 
@@ -55,35 +62,10 @@ class NetworksPermissionHelper(PermissionHelper):
     """
 
     def user_can_create(self, user):
-        result = True
+        # SPEC V106: one rule set, two surfaces.
         if user.is_superuser:
-            result = False
-            """
-            controllers = Controllers.objects.all().count()
-            if controllers > 1:
-                result = False
-            else:
-                result = True
-            """
-        else:
-            total_networks = Networks.objects.filter(
-                organization=user.organization
-            ).count()
-            if user.organization.features.number_of_network <= total_networks:
-                result = False
-            """
-            else:
-                result = False
-            """
-
-        if not user.has_perm("networks.add_networks"):
-            result = False
-
-        """ Check License """
-        if not is_license_valid(user):
-            result = False
-
-        return result
+            return False
+        return can_add_network(user)[0]
 
     def user_can_delete_obj(self, user, obj):
         result = True
@@ -98,18 +80,9 @@ class NetworksPermissionHelper(PermissionHelper):
         return result
 
     def user_can_edit_obj(self, user, obj):
-        result = True
-        if not user.has_perm("networks.change_networks"):
-            result = False
-
         if user.is_superuser:
-            result = False
-
-        """ Check License """
-        if not is_license_valid(user):
-            result = False
-
-        return result
+            return False
+        return can_change_network(user, obj)[0]
 
 
 class NetworkRulesPermissionHelper(PermissionHelper):
@@ -128,73 +101,20 @@ class NetworkRulesPermissionHelper(PermissionHelper):
         return False
 
     def user_can_edit_obj(self, user, obj):
-        result = True
         if user.is_superuser:
-            result = False
-        """
-            controllers = Controllers.objects.all().count()
-            if controllers > 1:
-                result = False
-            else:
-                result = True
-        else:
-            result = True
-        """
-
-        if not user.has_perm("networks.change_networkrules"):
-            result = False
-
-        """ Check License """
-        if not is_license_valid(user):
-            result = False
-
-        return result
+            return False
+        return can_edit_rules(user)[0]
 
 
 class NetworkRoutesPermissionHelper(PermissionHelper):
     def user_can_delete_obj(self, user, obj):
-        # print('Instance Delete', user)
-        result = True
-        if obj.gateway is None:
-            return False
-        else:
-            if user.is_superuser:
-                return False
-                """
-                controllers = Controllers.objects.all().count()
-                if controllers > 1:
-                    return False
-                else:
-                    return True
-            else:
-                return True
-                """
-
-        if not user.has_perm("networks.delete_networkroutes"):
-            result = False
-
-        """ Check License """
-        if not is_license_valid(user):
-            result = False
-
-        return result
+        return can_delete_route(user, obj)[0]
 
     def user_can_edit_obj(self, user, obj):
         return False
 
     def user_can_create(self, user):
-        result = True
-        if user.is_superuser:
-            result = False
-
-        if not user.has_perm("networks.add_networkroutes"):
-            result = False
-
-        """ Check License """
-        if not is_license_valid(user):
-            result = False
-
-        return result
+        return can_add_route(user)[0]
 
 
 """

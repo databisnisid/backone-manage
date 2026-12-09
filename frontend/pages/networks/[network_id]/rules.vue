@@ -190,7 +190,7 @@
             <p v-if="rulesError" class="rounded bg-red-50 p-2 text-sm whitespace-pre-wrap text-red-700 dark:bg-red-900/20 dark:text-red-400">{{ rulesError }}</p>
             <div class="flex items-center justify-end gap-3">
               <span v-if="rulesSaved" class="text-sm text-(--ui-text-dimmed)">Saved</span>
-              <UButton type="submit" :loading="rulesSaving">Save</UButton>
+              <UButton v-if="canSaveRules" type="submit" :loading="rulesSaving">Save</UButton>
             </div>
           </UForm>
         </div>
@@ -214,6 +214,9 @@ if (!loggedIn) {
 const auth = useAuthStore();
 // Hiding is not the enforcement — the API 403s before any lookup (SPEC V61).
 const canEditRules = computed(() => !!auth.me?.features.network_rules);
+// V113: the panel still reads on the org flag; only the write needs the
+// permission, and it is the server-computed effective answer (V111).
+const canSaveRules = computed(() => !!auth.me?.networks.rules_edit);
 const net = ref<NetworkDetail | null>(null);
 
 const rules = ref<NetworkRules | null>(null);

@@ -59,6 +59,21 @@ class AppApiMultiTenancyTests(TestCase):
         cls.u_a = User.objects.create_user(
             username="ua", email="ua@t.co", password="x", organization=cls.org_a
         )
+
+        from django.contrib.auth.models import Permission
+
+        # V106-V113: the SPA write views ask the admin's questions too.
+        cls.u_a.user_permissions.add(
+            *Permission.objects.filter(
+                codename__in=[
+                    "add_networks",
+                    "change_networks",
+                    "add_networkroutes",
+                    "delete_networkroutes",
+                    "change_networkrules",
+                ]
+            )
+        )
         cls.u_b = User.objects.create_user(
             username="ub", email="ub@t.co", password="x", organization=cls.org_b
         )
@@ -68,6 +83,14 @@ class AppApiMultiTenancyTests(TestCase):
         cls.u_out = User.objects.create_user(
             username="out", email="out@t.co", password="x"
         )  # no org
+
+    def setUp(self):
+        # The network write gates now ask the admin's license question too.
+        p = mock.patch(
+            "networks.permissions.is_license_valid", return_value=True
+        )
+        p.start()
+        self.addCleanup(p.stop)
 
     def make_net(self, name, org, owner, count):
         with mock.patch.object(
@@ -340,6 +363,284 @@ class AppApiMultiTenancyTests(TestCase):
             self.assertEqual(r.status_code, 400)
             self.assertIn("ip_allocation", r.json()["error"])
             zt_cls.return_value.add_network.assert_not_called()
+
+
+class NetworkWritePermissionTests(TestCase):
+    """SPEC T80 / V106-V113: the SPA never becomes a laxer door than the admin."""
+
+    @classmethod
+    def setUpTestData(cls):
+        from django.contrib.auth.models import Permission
+
+        cls.features = Features.objects.create(
+            name="WriteNet", number_of_network=10, network_rules=True
+        )
+        with mock.patch.object(Controllers, "save", autospec=True):
+            cls.org = Organizations(name="NetWriteOrg", features=cls.features)
+            cls.org.save()
+        with mock.patch(
+            "controllers.backend.Zerotier.status", return_value=FAKE_STATUS
+        ):
+            cls.controller = Controllers(
+                name="ctl", uri="http://controller:9993", token="tok"
+            )
+            cls.controller.save()
+        Organizations.objects.filter(pk=cls.org.pk).update(controller=cls.controller)
+
+        cls.writer = User.objects.create_user(
+            username="netwriter", email="nw@t.co", password="x", organization=cls.org
+        )
+        cls.writer.user_permissions.add(
+            *Permission.objects.filter(
+                codename__in=[
+                    "add_networks",
+                    "change_networks",
+                    "add_networkroutes",
+                    "delete_networkroutes",
+                    "change_networkrules",
+                ]
+            )
+        )
+        cls.reader = User.objects.create_user(
+            username="netreader", email="nr@t.co", password="x", organization=cls.org
+        )
+        cls.admin = User.objects.create_superuser(
+            username="netroot", email="nr2@t.co", password="x", organization=cls.org
+        )
+        cls.net = cls.make_net("WriteNet")
+
+    @classmethod
+    def make_net(cls, name):
+        nwid = f"nwid_{name}"
+        with mock.patch.object(
+            Controllers, "save", autospec=True
+        ), mock.patch("networks.models.Zerotier") as zt_cls, mock.patch(
+            "networks.models.subprocess.run"
+        ) as run:
+            zt_cls.return_value.list_networks.return_value = []
+            zt_cls.return_value.add_network.return_value = dict(
+                FAKE_NETWORK, nwid=nwid
+            )
+            zt_cls.return_value.get_network_info.return_value = FAKE_NETWORK
+            zt_cls.return_value.set_network.return_value = FAKE_NETWORK
+            run.return_value = mock.Mock(stdout=b'{"config": {"rules": []}}')
+            net = Networks(
+                name=name,
+                controller=cls.controller,
+                organization=cls.org,
+                user=cls.writer,
+                network_id=nwid,
+            )
+            net.save()
+        return net
+
+    def setUp(self):
+        for target in (
+            "networks.permissions.is_license_valid",
+            "networks.wagtail_hooks.is_license_valid",
+        ):
+            p = mock.patch(target, return_value=True)
+            p.start()
+            self.addCleanup(p.stop)
+        p = mock.patch("networks.models.Zerotier")
+        zt = p.start()
+        self.addCleanup(p.stop)
+        zt.return_value.list_networks.return_value = [self.net.network_id]
+        # Networks.clean() insists the row's id prefix matches the controller's
+        # own address, so every fake id shares this net's prefix.
+        prefix = self.net.network_id[:10]
+        Controllers.objects.filter(pk=self.controller.pk).update(
+            configuration=f'{{"address": "{prefix}"}}'
+        )
+        zt.return_value.add_network.return_value = dict(
+            FAKE_NETWORK, nwid=f"{prefix}new"
+        )
+        zt.return_value.get_network_info.return_value = dict(
+            FAKE_NETWORK, nwid=self.net.network_id
+        )
+        zt.return_value.set_network.return_value = dict(
+            FAKE_NETWORK, nwid=self.net.network_id
+        )
+        p = mock.patch("networks.models.subprocess.run")
+        run = p.start()
+        self.addCleanup(p.stop)
+        run.return_value = mock.Mock(stdout=b'{"config": {"rules": []}}')
+
+    def _route(self, gateway=None):
+        from networks.models import NetworkRoutes
+
+        route = NetworkRoutes(
+            network=self.net,
+            ip_network="10.5.0.0/24",
+            gateway=gateway,
+            user=self.writer,
+            organization=self.org,
+        )
+        route.save()
+        return route
+
+    def test_superuser_creates_and_edits_networks(self):
+        self.client.force_login(self.admin)
+        r = self.client.post(
+            reverse("app_network_create"),
+            data=json.dumps({"name": "RootNet"}),
+            content_type="application/json",
+        )
+        self.assertEqual(r.status_code, 201, r.content)
+        r = self.client.put(
+            reverse("app_network_update", args=[r.json()["network_id"]]),
+            data=json.dumps({"name": "RootNet2"}),
+            content_type="application/json",
+        )
+        self.assertEqual(r.status_code, 200, r.content)
+
+    def test_superuser_rules_put_allowed_but_routes_denied(self):
+        self.client.force_login(self.admin)
+        r = self.client.put(
+            reverse("app_network_rules", args=[self.net.network_id]),
+            data=json.dumps({"mode": "custom", "rules_definition": "accept;"}),
+            content_type="application/json",
+        )
+        self.assertEqual(r.status_code, 200, r.content)
+
+        r = self.client.post(
+            reverse("app_network_routes", args=[self.net.network_id]),
+            data=json.dumps({"ip_network": "10.6.0.0/24"}),
+            content_type="application/json",
+        )
+        self.assertEqual(r.status_code, 403)
+        self.assertEqual(r.json()["rule"], "superuser_no_route_write")
+
+        route = self._route(gateway="10.0.0.1")
+        r = self.client.delete(
+            reverse(
+                "app_network_route_detail",
+                args=[self.net.network_id, route.ip_network],
+            )
+        )
+        self.assertEqual(r.status_code, 403)
+        self.assertEqual(r.json()["rule"], "superuser_no_route_write")
+
+    def test_non_superuser_without_perms_is_denied_perm_missing(self):
+        self.client.force_login(self.reader)
+        r = self.client.post(
+            reverse("app_network_create"),
+            data=json.dumps({"name": "Nope"}),
+            content_type="application/json",
+        )
+        self.assertEqual(r.status_code, 403)
+        self.assertEqual(r.json()["rule"], "perm_missing")
+
+    def test_writer_passes_every_gate(self):
+        self.client.force_login(self.writer)
+        r = self.client.post(
+            reverse("app_network_create"),
+            data=json.dumps({"name": "Second"}),
+            content_type="application/json",
+        )
+        self.assertEqual(r.status_code, 201, r.content)
+        r = self.client.post(
+            reverse("app_network_routes", args=[self.net.network_id]),
+            data=json.dumps({"ip_network": "10.7.0.0/24", "gateway": "10.0.0.1"}),
+            content_type="application/json",
+        )
+        self.assertEqual(r.status_code, 201, r.content)
+        r = self.client.delete(
+            reverse(
+                "app_network_route_detail",
+                args=[self.net.network_id, "10.7.0.0/24"],
+            )
+        )
+        self.assertEqual(r.status_code, 200, r.content)
+
+    def test_gateway_less_route_is_undeletable(self):
+        self.client.force_login(self.writer)
+        route = self._route(gateway=None)
+        r = self.client.delete(
+            reverse(
+                "app_network_route_detail",
+                args=[self.net.network_id, route.ip_network],
+            )
+        )
+        self.assertEqual(r.status_code, 403)
+        self.assertEqual(r.json()["rule"], "route_without_gateway")
+
+    def test_quota_boundary_is_strict_less_than(self):
+        from networks.models import Networks
+
+        self.client.force_login(self.writer)
+        count = Networks.objects.filter(organization=self.org).count()
+        Features.objects.filter(pk=self.features.pk).update(
+            number_of_network=count + 1
+        )
+        r = self.client.post(
+            reverse("app_network_create"),
+            data=json.dumps({"name": "UnderQuota"}),
+            content_type="application/json",
+        )
+        self.assertEqual(r.status_code, 201, r.content)
+
+        # Now exactly at the limit: the boundary is `<`, not `<=` (V112).
+        Features.objects.filter(pk=self.features.pk).update(
+            number_of_network=Networks.objects.filter(
+                organization=self.org
+            ).count()
+        )
+        r = self.client.post(
+            reverse("app_network_create"),
+            data=json.dumps({"name": "AtQuota"}),
+            content_type="application/json",
+        )
+        self.assertEqual(r.status_code, 403)
+        self.assertEqual(r.json()["rule"], "quota_exceeded")
+
+    def test_rules_put_denied_but_get_allowed(self):
+        self.client.force_login(self.reader)
+        url = reverse("app_network_rules", args=[self.net.network_id])
+        r = self.client.get(url)
+        self.assertEqual(r.status_code, 200, r.content)
+        r = self.client.put(
+            url,
+            data=json.dumps({"mode": "custom", "rules_definition": "accept;"}),
+            content_type="application/json",
+        )
+        self.assertEqual(r.status_code, 403)
+        self.assertEqual(r.json()["rule"], "perm_missing")
+
+    def test_foreign_network_is_404_before_the_gate(self):
+        self.client.force_login(self.reader)
+        r = self.client.put(
+            reverse("app_network_update", args=["nwid_not_mine"]),
+            data=json.dumps({"name": "Hijack"}),
+            content_type="application/json",
+        )
+        self.assertEqual(r.status_code, 404)
+
+    def test_me_carries_the_effective_network_block(self):
+        self.client.force_login(self.reader)
+        body = self.client.get(reverse("app_me")).json()
+        self.assertFalse(body["networks"]["add"])
+        self.assertEqual(body["networks"]["reasons"]["add"], "perm_missing")
+        self.assertFalse(body["networks"]["rules_edit"])
+
+        self.client.force_login(self.writer)
+        body = self.client.get(reverse("app_me")).json()
+        self.assertTrue(body["networks"]["add"])
+        self.assertTrue(body["networks"]["rules_edit"])
+        self.assertIsNone(body["networks"]["reasons"]["add"])
+
+    def test_perm_present_but_license_invalid_is_denied(self):
+        with mock.patch(
+            "networks.permissions.is_license_valid", return_value=False
+        ):
+            self.client.force_login(self.writer)
+            r = self.client.post(
+                reverse("app_network_create"),
+                data=json.dumps({"name": "NoLicenseNet"}),
+                content_type="application/json",
+            )
+        self.assertEqual(r.status_code, 403)
+        self.assertEqual(r.json()["rule"], "license_invalid")
 
 
 class AccessLogApiTests(TestCase):
@@ -1208,6 +1509,13 @@ class NetworkRulesModeTests(TestCase):
         cls.user = User.objects.create_user(
             username="rules", email="rules@t.co", password="x", organization=cls.org
         )
+        from django.contrib.auth.models import Permission
+
+        cls.user.user_permissions.add(
+            *Permission.objects.filter(
+                codename__in=["change_networkrules", "add_networks"]
+            )
+        )
         cls.net = cls.make_net("Net")
 
     @classmethod
@@ -1275,6 +1583,9 @@ class NetworkRulesModeTests(TestCase):
             zt_cls.return_value.set_member.return_value = FAKE_MEMBER
             zt_cls.return_value.get_member_peers.return_value = FAKE_PEERS
         self.set_network = mocks[1].return_value.set_network
+        p = mock.patch("networks.permissions.is_license_valid", return_value=True)
+        p.start()
+        self.addCleanup(p.stop)
 
     def put(self, **body):
         r = self.client.put(

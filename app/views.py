@@ -36,6 +36,13 @@ from networks.rules_template import (
     generate_rules,
     validate_template_config,
 )
+from networks.permissions import (
+    can_add_network,
+    can_add_route,
+    can_change_network,
+    can_delete_route,
+    can_edit_rules,
+)
 from mqtt.models import Mqtt
 from monitor.models import MonitorRules, MonitorItems, OperationalTime
 from accounts.models import Features, Organizations, Devices, GroupOrganizations
@@ -168,8 +175,30 @@ def me(request):
             "network_rules": _can_edit_network_rules(user),
         },
         "permissions": _member_permissions(user),
+        "networks": _network_permissions(user),
     }
     return JsonResponse(data)
+
+
+
+def _network_permissions(user):
+    """Server-side network capability block for the SPA (V106-V113)."""
+    reasons = {
+        "add": can_add_network(user)[1],
+        "change": can_change_network(user)[1],
+        "routes_add": can_add_route(user)[1],
+        "routes_delete": can_delete_route(user)[1],
+        "rules_edit": can_edit_rules(user)[1],
+    }
+    return {
+        "add": reasons["add"] is None,
+        "change": reasons["change"] is None,
+        "routes_add": reasons["routes_add"] is None,
+        "routes_delete": reasons["routes_delete"] is None,
+        # V111: the effective answer, never the raw org flag.
+        "rules_edit": _can_edit_network_rules(user) and can_edit_rules(user)[0],
+        "reasons": reasons,
+    }
 
 def _parse_lat_lng(location):
     """Parse `name;POINT(lng lat)` (Wagtail GeoWidget) -> (lat, lng) floats. Fallback to GEO_WIDGET_DEFAULT_LOCATION."""
@@ -473,6 +502,7 @@ def network_routes_list_create(request, network_id):
             })
         return JsonResponse(data, safe=False)
 
+
     if request.method == "POST":
         try:
             body = json.loads(request.body)
@@ -488,6 +518,11 @@ def network_routes_list_create(request, network_id):
         net = network_qs(request).filter(network_id=network_id).first()
         if not net:
             return JsonResponse({"error": "network not found"}, status=404)
+
+        # V109: the network is resolved above, so scope decides before the gate.
+        allowed, rule = can_add_route(request.user)
+        if not allowed:
+            return JsonResponse({"error": "not allowed", "rule": rule}, status=403)
 
         route = NetworkRoutes(ip_network=ip_network, gateway=gateway, network=net)
         # user/organization are required by full_clean but auto-set by save()
@@ -557,6 +592,11 @@ def network_route_detail(request, network_id, ip_network):
         })
 
     if request.method == "DELETE":
+        # V109: the route is already resolved above, so scope decides first.
+        # V108: a gateway-less route is refused there too.
+        allowed, rule = can_delete_route(request.user, route)
+        if not allowed:
+            return JsonResponse({"error": "not allowed", "rule": rule}, status=403)
         route.delete()
         return JsonResponse({"ok": True}, status=200)
 
@@ -611,6 +651,10 @@ def network_detail(request, network_id):
 def network_create(request):
     if request.method != "POST":
         return JsonResponse({"error": "method not allowed"}, status=405)
+    # V109: this endpoint names no row, so it denies before reading the body.
+    allowed, rule = can_add_network(request.user)
+    if not allowed:
+        return JsonResponse({"error": "not allowed", "rule": rule}, status=403)
     try:
         body = json.loads(request.body)
     except (json.JSONDecodeError, ValueError):
@@ -657,6 +701,9 @@ def network_update(request, network_id):
     net = network_qs(request).filter(network_id=network_id).first()
     if not net:
         return JsonResponse({"error": "not found"}, status=404)
+    allowed, rule = can_change_network(request.user, net)
+    if not allowed:
+        return JsonResponse({"error": "not allowed", "rule": rule}, status=403)
 
     try:
         body = json.loads(request.body)
@@ -746,6 +793,11 @@ def network_rules(request, network_id):
         return JsonResponse(_rules_payload(nr))
 
     if request.method == "PUT":
+        # V113: read stays on the feature flag; only the write asks for the
+        # permission, and only after the network is scoped.
+        allowed, rule = can_edit_rules(request.user)
+        if not allowed:
+            return JsonResponse({"error": "not allowed", "rule": rule}, status=403)
         try:
             body = json.loads(request.body)
         except (json.JSONDecodeError, ValueError):

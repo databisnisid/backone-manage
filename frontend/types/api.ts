@@ -21,6 +21,21 @@ export interface MeResponse {
     network_rules: boolean;
   };
   permissions: MemberPermissions;
+  /** SPEC V106-V113: server-computed network write capabilities. */
+  networks: NetworkPermissions;
+}
+
+export interface NetworkPermissions {
+  add: boolean;
+  change: boolean;
+  routes_add: boolean;
+  routes_delete: boolean;
+  /** V111: the effective answer, never the raw org flag. */
+  rules_edit: boolean;
+  reasons: Record<
+    "add" | "change" | "routes_add" | "routes_delete" | "rules_edit",
+    string | null
+  >;
 }
 
 export interface MemberPermissions {

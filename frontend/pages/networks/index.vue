@@ -7,6 +7,7 @@
         </template>
         <template #trailing>
           <UButton
+            v-if="auth.me?.networks.add"
             icon="i-lucide-plus"
             label="Create Network"
             @click="openCreate"
@@ -58,7 +59,7 @@
                     @click="navigateTo(`/networks/${n.network_id}`)"
                   />
                   <UButton
-                    v-if="auth.me?.features.network_rules"
+                    v-if="auth.me?.networks.rules_edit"
                     icon="i-lucide-shield-check"
                     variant="ghost"
                     size="xs"
@@ -66,6 +67,7 @@
                     @click="navigateTo(`/networks/${n.network_id}/rules`)"
                   />
                   <UButton
+                    v-if="auth.me?.networks.change"
                     icon="i-lucide-pencil"
                     variant="ghost"
                     size="xs"

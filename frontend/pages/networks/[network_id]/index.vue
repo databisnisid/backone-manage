@@ -44,7 +44,12 @@
         <!-- Routes -->
         <div class="flex items-center justify-between">
           <h2 class="text-sm font-medium text-(--ui-text-dimmed)">Routes</h2>
-          <UButton icon="i-lucide-plus" label="Add Route" @click="openCreate" />
+          <UButton
+            v-if="auth.me?.networks.routes_add"
+            icon="i-lucide-plus"
+            label="Add Route"
+            @click="openCreate"
+          />
         </div>
         <p class="text-xs text-(--ui-text-dimmed)">Showing {{ routes.length }} routes</p>
 
@@ -66,7 +71,14 @@
                 <td class="px-4 py-3 font-mono text-xs">{{ r.ip_network }}</td>
                 <td class="px-4 py-3 font-mono text-xs text-(--ui-text-dimmed)">{{ r.gateway ? (r.gateway_member_name !== r.gateway ? `${r.gateway} (${r.gateway_member_name})` : r.gateway) : "—" }}</td>
                 <td class="px-4 py-3">
-                  <UButton icon="i-lucide-trash-2" variant="ghost" color="error" size="xs" @click="remove(r)" />
+                  <UButton
+                    v-if="auth.me?.networks.routes_delete"
+                    icon="i-lucide-trash-2"
+                    variant="ghost"
+                    color="error"
+                    size="xs"
+                    @click="remove(r)"
+                  />
                 </td>
               </tr>
             </tbody>
@@ -104,6 +116,8 @@
 <script setup lang="ts">
 import type { NetworkDetail, Route } from "~/types/api";
 import { apiErrorText } from "~/utils/api";
+
+const auth = useAuthStore();
 
 const route = useRoute();
 const networkId = route.params.network_id as string;
