@@ -16,7 +16,7 @@
             class="w-full border border-default bg-(--ui-bg) rounded px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary"
           >
             <option v-for="s in backend.servers" :key="s.url" :value="s.url">
-              {{ s.label }} — {{ s.url }}
+              {{ s.label }}
             </option>
           </select>
         </div>
