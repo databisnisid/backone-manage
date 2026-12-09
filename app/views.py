@@ -1760,7 +1760,7 @@ def controllers_create(request):
         zt = Zerotier(uri, token)
         zt.status()
     except Exception as e:
-        return JsonResponse({"error": f"Cannot connect to ZeroTier controller: {e}"}, status=400)
+        return JsonResponse({"error": f"Cannot connect to BackOne controller: {e}"}, status=400)
     c = Controllers(name=name, description=body.get("description", "").strip(), uri=uri, token=token)
     try:
         c.full_clean()
@@ -1808,7 +1808,7 @@ def controllers_detail(request, controller_id):
                 zt = Zerotier(c.uri, c.token)
                 zt.status()
             except Exception as e:
-                return JsonResponse({"error": f"Cannot connect to ZeroTier controller: {e}"}, status=400)
+                return JsonResponse({"error": f"Cannot connect to BackOne controller: {e}"}, status=400)
         try:
             c.full_clean()
         except ValidationError as e:

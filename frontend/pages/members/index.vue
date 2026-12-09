@@ -64,7 +64,7 @@
                       :color="m.quantum.ready ? 'success' : 'neutral'"
                       variant="subtle"
                       size="sm"
-                      :title="`ZeroTier ${m.quantum.version}`"
+                      :title="`BackOne ${m.quantum.version}`"
                     >
                       <template #leading>
                         <UIcon
