@@ -1,6 +1,6 @@
 from django.core.exceptions import ObjectDoesNotExist
 import redis
-from redis.exceptions import TimeoutError
+from redis.exceptions import ConnectionError, TimeoutError
 import json
 from django.conf import settings
 from config.utils import convert_python_booleans_to_json
@@ -17,7 +17,7 @@ def get_as_name(ipaddress: str) -> str:
     key = f"{settings.IPINFO_LITE_PREFIX}:{ipaddress}"
     try:
         msg = r.get(key)
-    except TimeoutError:
+    except (ConnectionError, TimeoutError):
         msg = None
 
     if msg:
@@ -53,7 +53,7 @@ def get_ip_loc(ipaddress: str):
     key = f"{settings.IPINFO_LITE_PREFIX}:{ipaddress}"
     try:
         msg = r.get(key)
-    except TimeoutError:
+    except (ConnectionError, TimeoutError):
         msg = None
 
     if msg:

@@ -2,7 +2,7 @@ from wagtail.admin.ui.components import Component
 from django.utils.translation import gettext_lazy as _
 import redis
 import json
-from redis.exceptions import TimeoutError
+from redis.exceptions import ConnectionError, TimeoutError
 from django.conf import settings
 
 
@@ -37,7 +37,7 @@ class ProvidersChart(Component):
                     except AttributeError:
                         pass
 
-                except TimeoutError:
+                except (ConnectionError, TimeoutError):
                     pass
 
                 try:
@@ -45,7 +45,7 @@ class ProvidersChart(Component):
                 except KeyError:
                     providers_counter[as_name] = 1
 
-        except TimeoutError:
+        except (ConnectionError, TimeoutError):
             pass
 
         labels = []

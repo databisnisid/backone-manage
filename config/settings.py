@@ -368,16 +368,22 @@ CACHE = {}
 if IS_CACHE:
     CACHES = {
         "default": {
-            "BACKEND": str(
-                os.getenv(
-                    "REDIS_BACKEND", "django.core.cache.backends.redis.RedisCache"
-                )
-            ),
+            # django-redis, not Django's native redis backend: only this one
+            # honours IGNORE_EXCEPTIONS, so a dead Redis is a cache miss
+            # instead of a 500 on every page through FetchFromCacheMiddleware.
+            # Not env-configurable: the native backend cannot take OPTIONS and
+            # would put the 500 back.
+            "BACKEND": "django_redis.cache.RedisCache",
             "LOCATION": str(os.getenv("REDIS_URL", "redis://localhost:6379/")),
             "KEY_PREFIX": str(os.getenv("REDIS_KEY_PREFIX", "backone")),
             "TIMEOUT": int(
                 os.getenv("REDIS_TIMEOUT", 60 * 15)
             ),  # in seconds: 60 * 15 (15 minutes)
+            "OPTIONS": {
+                "IGNORE_EXCEPTIONS": True,
+                "SOCKET_CONNECT_TIMEOUT": 1,
+                "SOCKET_TIMEOUT": 1,
+            },
         }
     }
 

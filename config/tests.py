@@ -6,8 +6,10 @@ SESSION_COOKIE_AGE (1d).
 
 These tests POST directly to the LoginView (no external service deps).
 """
+from django.core.cache import cache
+
 from django.contrib.auth import get_user_model
-from django.test import TestCase, override_settings
+from django.test import SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 
 from config.customviews import REMEMBER_ME_COOKIE_AGE
@@ -74,3 +76,28 @@ class AccountsLoginTest(TestCase):
         response = self.client.get("/accounts/login/")
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'name="email"')
+
+
+class RedisDownCacheTest(SimpleTestCase):
+    """Redis unreachable is a cache miss, not a 500 through the cache middleware.
+
+    Django's native redis backend lets ConnectionError escape, so every page
+    behind FetchFromCacheMiddleware died while Redis was down.
+    """
+
+    @override_settings(
+        CACHES={
+            "default": {
+                "BACKEND": "django_redis.cache.RedisCache",
+                "LOCATION": "redis://127.0.0.1:6399/9",
+                "OPTIONS": {
+                    "IGNORE_EXCEPTIONS": True,
+                    "SOCKET_CONNECT_TIMEOUT": 1,
+                    "SOCKET_TIMEOUT": 1,
+                },
+            },
+        },
+    )
+    def test_dead_redis_reads_as_a_miss(self):
+        self.assertIsNone(cache.get("dead"))
+        cache.set("dead", 1)

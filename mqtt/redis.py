@@ -1,6 +1,6 @@
 from django.core.exceptions import ObjectDoesNotExist
 import redis
-from redis.exceptions import TimeoutError
+from redis.exceptions import ConnectionError, TimeoutError
 import json
 from django.conf import settings
 from .models import Mqtt
@@ -24,7 +24,7 @@ def get_msg_redis(member_id: str):
         msg = settings.MQTT_REDIS_CONN.get(member_id_prefix)
         # msg = r.get(member_id_prefix)
 
-    except TimeoutError:
+    except (ConnectionError, TimeoutError):
         msg = None
 
     try:
