@@ -30,7 +30,6 @@
             <thead>
               <tr class="border-b border-default bg-(--ui-bg-elevated) text-left text-(--ui-text-dimmed)">
                 <th class="px-4 py-3 font-medium">Name</th>
-                <th class="px-4 py-3 font-medium">Network ID</th>
                 <th class="px-4 py-3 font-medium">Description</th>
                 <th class="px-4 py-3 font-medium">CIDR</th>
                 <th class="px-4 py-3 font-medium">Members</th>
@@ -45,7 +44,6 @@
                 class="border-b border-default last:border-0 hover:bg-(--ui-bg-elevated)"
               >
                 <td class="px-4 py-3 font-medium">{{ n.name }}</td>
-                <td class="px-4 py-3 font-mono text-xs text-(--ui-text-dimmed)">{{ n.network_id }}</td>
                 <td class="px-4 py-3 text-(--ui-text-dimmed)">{{ n.description || "—" }}</td>
                 <td class="px-4 py-3 font-mono text-xs text-(--ui-text-dimmed)">{{ n.ip_allocation || "—" }}</td>
                 <td class="px-4 py-3">{{ n.member_count }}</td>
