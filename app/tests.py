@@ -649,6 +649,30 @@ class NetworkWritePermissionTests(TestCase):
         self.assertFalse(networks["routes_delete"])
         self.assertEqual(networks["reasons"]["add"], "superuser_no_network_write")
 
+    def test_me_carries_the_read_side_of_the_rule_set(self):
+        """V114: reading the rules is the feature gate, not the write permission."""
+        self.client.force_login(self.reader)
+        networks = self.client.get(reverse("app_me")).json()["networks"]
+        self.assertTrue(networks["rules_view"])
+        self.assertFalse(networks["rules_edit"])
+
+        self.client.force_login(self.admin)
+        networks = self.client.get(reverse("app_me")).json()["networks"]
+        self.assertTrue(networks["rules_view"])
+        self.assertFalse(networks["rules_edit"])
+
+        # the feature flag closes the read side for a tenant user; the operator
+        # bypasses it, exactly as it bypasses the rules feature gate (V61)
+        Features.objects.filter(pk=self.features.pk).update(network_rules=False)
+        self.client.force_login(self.reader)
+        self.assertFalse(
+            self.client.get(reverse("app_me")).json()["networks"]["rules_view"]
+        )
+        self.client.force_login(self.admin)
+        self.assertTrue(
+            self.client.get(reverse("app_me")).json()["networks"]["rules_view"]
+        )
+
     def test_perm_present_but_license_invalid_is_denied(self):
         with mock.patch(
             "networks.permissions.is_license_valid", return_value=False

@@ -59,7 +59,7 @@
                     @click="navigateTo(`/networks/${n.network_id}`)"
                   />
                   <UButton
-                    v-if="auth.me?.networks.rules_edit"
+                    v-if="auth.me?.networks.rules_view"
                     icon="i-lucide-shield-check"
                     variant="ghost"
                     size="xs"

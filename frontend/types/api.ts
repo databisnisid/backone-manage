@@ -32,6 +32,8 @@ export interface NetworkPermissions {
   routes_delete: boolean;
   /** V111: the effective answer, never the raw org flag. */
   rules_edit: boolean;
+  /** V114: the read side — the feature gate alone, so the operator keeps it. */
+  rules_view: boolean;
   reasons: Record<
     "add" | "change" | "routes_add" | "routes_delete" | "rules_edit",
     string | null
