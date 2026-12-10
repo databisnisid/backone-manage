@@ -130,7 +130,7 @@
                 />
                 <UTooltip text="Reload controller member list">
                   <UButton
-                    icon="i-lucide-refresh"
+                    icon="i-lucide-refresh-cw"
                     size="sm"
                     color="neutral"
                     variant="outline"
