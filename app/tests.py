@@ -395,6 +395,7 @@ class NetworkWritePermissionTests(TestCase):
                 codename__in=[
                     "add_networks",
                     "change_networks",
+                    "delete_networks",
                     "add_networkroutes",
                     "delete_networkroutes",
                     "change_networkrules",
@@ -685,6 +686,109 @@ class NetworkWritePermissionTests(TestCase):
             )
         self.assertEqual(r.status_code, 403)
         self.assertEqual(r.json()["rule"], "license_invalid")
+
+    def _delete(self, network_id):
+        return self.client.delete(reverse("app_network_detail", args=[network_id]))
+
+    def test_delete_superuser_and_permless_are_denied(self):
+        """V116: the delete rule mirrors every other network write."""
+        self.client.force_login(self.admin)
+        r = self._delete(self.net.network_id)
+        self.assertEqual(r.status_code, 403, r.content)
+        self.assertEqual(r.json()["rule"], "superuser_no_network_write")
+
+        self.client.force_login(self.reader)
+        r = self._delete(self.net.network_id)
+        self.assertEqual(r.status_code, 403)
+        self.assertEqual(r.json()["rule"], "perm_missing")
+        self.assertTrue(Networks.objects.filter(pk=self.net.pk).exists())
+
+    def test_delete_foreign_network_is_404_before_the_gate(self):
+        self.client.force_login(self.writer)
+        r = self._delete("nwid_not_mine")
+        self.assertEqual(r.status_code, 404)
+
+    def test_delete_refused_while_members_remain(self):
+        """V116/V117: the member count is read before the controller is asked."""
+        Members.objects.bulk_create(
+            [Members(name="m1", member_id="m1", network=self.net)]
+        )
+        self.client.force_login(self.writer)
+        with mock.patch(
+            "controllers.backend.Zerotier.delete_network_ex"
+        ) as zt_delete:
+            r = self._delete(self.net.network_id)
+        self.assertEqual(r.status_code, 400, r.content)
+        self.assertEqual(r.json()["members"], 1)
+        self.assertFalse(zt_delete.called)
+        self.assertTrue(Networks.objects.filter(pk=self.net.pk).exists())
+
+    def test_delete_refused_while_a_webfilter_binds_the_network(self):
+        from webfilters.models import WebFiltersOrg
+
+        WebFiltersOrg.objects.create(organization=self.org, network=self.net)
+        self.client.force_login(self.writer)
+        with mock.patch(
+            "controllers.backend.Zerotier.delete_network_ex"
+        ) as zt_delete:
+            r = self._delete(self.net.network_id)
+        self.assertEqual(r.status_code, 400, r.content)
+        self.assertEqual(r.json()["webfilters"], 1)
+        self.assertFalse(zt_delete.called)
+        self.assertTrue(Networks.objects.filter(pk=self.net.pk).exists())
+
+    def test_delete_controller_refusal_keeps_the_row(self):
+        """V116/V120: a controller that answered 500 refuses the delete."""
+        self.client.force_login(self.writer)
+        with mock.patch(
+            "controllers.backend.Zerotier.delete_network_ex",
+            return_value=(500, {"error": "boom"}),
+        ):
+            r = self._delete(self.net.network_id)
+        self.assertEqual(r.status_code, 409, r.content)
+        self.assertEqual(r.json()["rule"], "controller_refused_delete")
+        self.assertTrue(Networks.objects.filter(pk=self.net.pk).exists())
+
+    def test_delete_unreachable_controller_keeps_the_row(self):
+        self.client.force_login(self.writer)
+        with mock.patch(
+            "controllers.backend.Zerotier.delete_network_ex",
+            return_value=(None, None),
+        ):
+            r = self._delete(self.net.network_id)
+        self.assertEqual(r.status_code, 502, r.content)
+        self.assertTrue(Networks.objects.filter(pk=self.net.pk).exists())
+
+    def test_delete_happy_path_drops_row_routes_and_rules(self):
+        route = self._route(gateway="10.0.0.1")
+        self.client.force_login(self.writer)
+        # V120: a body-less 200 is a successful delete, not "unreachable".
+        with mock.patch(
+            "controllers.backend.Zerotier.delete_network_ex",
+            return_value=(200, None),
+        ) as zt_delete:
+            r = self._delete(self.net.network_id)
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.json()["deleted"], self.net.network_id)
+        zt_delete.assert_called_once_with(self.net.network_id)
+        self.assertFalse(Networks.objects.filter(pk=self.net.pk).exists())
+        from networks.models import NetworkRoutes
+
+        self.assertFalse(NetworkRoutes.objects.filter(pk=route.pk).exists())
+
+    def test_query_ex_keeps_the_status_of_a_bodyless_answer(self):
+        """V120: `DELETE` and 404 answer without JSON; the code must survive."""
+        from controllers.backend import Zerotier
+
+        zt = Zerotier("http://controller:9993", "tok")
+        for code in (200, 404):
+            with mock.patch("controllers.backend.requests.delete") as req:
+                req.return_value = mock.Mock(
+                    status_code=code, json=mock.Mock(side_effect=ValueError)
+                )
+                self.assertEqual(
+                    zt.query_ex("DELETE", "/controller/network/x"), (code, None)
+                )
 
 
 class AccessLogApiTests(TestCase):

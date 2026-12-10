@@ -38,9 +38,15 @@ class Zerotier:
                 request = requests.post(uri_command, headers=self.header, json=data)
             elif methode == 'DELETE':
                 request = requests.delete(uri_command, headers=self.header)
-            return request.status_code, request.json()
-        except (requests.exceptions.RequestException, ValueError):
+        except requests.exceptions.RequestException:
             return None, None
+        # V120: a body-less answer is still an answer. `DELETE` and every 404
+        # come back without JSON, so folding the parse failure into `None`
+        # would report a reachable controller as unreachable.
+        try:
+            return request.status_code, request.json()
+        except ValueError:
+            return request.status_code, None
 
     def query(self, methode, uri_command, data={}):
         # ponytail: JSON `null` bodies fold into {'status': 0} like failures.
@@ -95,6 +101,10 @@ class Zerotier:
     def delete_network(self, network_id):
         uri_command = self.uri + '/controller/network/' + network_id
         return self.query('DELETE', uri_command)
+
+    def delete_network_ex(self, network_id):
+        """`delete_network()` plus the status: `Networks.delete()` drops the result, so the SPA view asks here (V116)."""
+        return self.query_ex('DELETE', self.uri + '/controller/network/' + network_id)
 
     def add_member(self, network_id, member_id):
         pass

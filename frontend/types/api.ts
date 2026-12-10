@@ -28,6 +28,8 @@ export interface MeResponse {
 export interface NetworkPermissions {
   add: boolean;
   change: boolean;
+  /** V116: network delete, denied to the operator like every other network write. */
+  delete: boolean;
   routes_add: boolean;
   routes_delete: boolean;
   /** V111: the effective answer, never the raw org flag. */
@@ -35,7 +37,7 @@ export interface NetworkPermissions {
   /** V114: the read side — the feature gate alone, so the operator keeps it. */
   rules_view: boolean;
   reasons: Record<
-    "add" | "change" | "routes_add" | "routes_delete" | "rules_edit",
+    "add" | "change" | "delete" | "routes_add" | "routes_delete" | "rules_edit",
     string | null
   >;
 }

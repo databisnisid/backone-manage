@@ -79,6 +79,19 @@
                     aria-label="QR code"
                     @click="openQr(n)"
                   />
+                  <UButton
+                    v-if="auth.me?.networks.delete"
+                    icon="i-lucide-trash-2"
+                    variant="ghost"
+                    size="xs"
+                    color="error"
+                    aria-label="Delete network"
+                    :disabled="n.member_count > 0"
+                    :title="n.member_count > 0
+                      ? `Remove ${n.member_count} members first`
+                      : 'Delete network and its controller copy'"
+                    @click="remove(n)"
+                  />
                 </td>
               </tr>
             </tbody>
@@ -128,7 +141,7 @@
 
 <script setup lang="ts">
 import type { Network, NetworkDetail } from "~/types/api";
-import { apiErrorText } from "~/utils/api";
+import { apiErrorText, deleteNetwork } from "~/utils/api";
 
 const networks = ref<Network[]>([]);
 const search = ref("");
@@ -212,5 +225,30 @@ async function submit() {
   } finally {
     saving.value = false;
   }
+}
+
+async function remove(n: Network) {
+  if (!confirm(`Delete network "${n.name}"? This removes it from the controller too.`)) return;
+  try {
+    await deleteNetwork(n.network_id);
+  } catch (e: any) {
+    const body = e?.data;
+    // V116: the row survives every refusal; V117 gives the SPA no force path.
+    if (body?.rule === "controller_refused_delete") {
+      alert("The controller refused the delete. Nothing was removed.");
+      return;
+    }
+    if (typeof body?.members === "number") {
+      alert(`Remove all ${body.members} member(s) before deleting this network.`);
+      return;
+    }
+    if (typeof body?.webfilters === "number") {
+      alert(`This network is bound to ${body.webfilters} web filter(s). Unbind it first.`);
+      return;
+    }
+    alert(apiErrorText(e));
+    return;
+  }
+  networks.value = networks.value.filter((x) => x.network_id !== n.network_id);
 }
 </script>

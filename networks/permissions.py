@@ -115,3 +115,15 @@ def can_edit_rules(user):
     if not is_license_valid(user):
         return False, LICENSE_INVALID
     return True, None
+
+def can_delete_network(user, obj=None):
+    """SPEC V116: the only network delete rule; the admin's `networks.delete_networks` + license, minus the operator (V107)."""
+    if _org_missing(user):
+        return False, NO_ORGANIZATION
+    if user.is_superuser:
+        return False, SUPERUSER_NO_NETWORK_WRITE
+    if not user.has_perm("networks.delete_networks"):
+        return False, PERM_MISSING
+    if not is_license_valid(user):
+        return False, LICENSE_INVALID
+    return True, None

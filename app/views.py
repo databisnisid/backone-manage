@@ -40,6 +40,7 @@ from networks.permissions import (
     can_add_network,
     can_add_route,
     can_change_network,
+    can_delete_network,
     can_delete_route,
     can_edit_rules,
 )
@@ -186,6 +187,7 @@ def _network_permissions(user):
     reasons = {
         "add": can_add_network(user)[1],
         "change": can_change_network(user)[1],
+        "delete": can_delete_network(user)[1],
         "routes_add": can_add_route(user)[1],
         "routes_delete": can_delete_route(user)[1],
         "rules_edit": can_edit_rules(user)[1],
@@ -194,6 +196,7 @@ def _network_permissions(user):
         "add": reasons["add"] is None,
         "change": reasons["change"] is None,
         "routes_add": reasons["routes_add"] is None,
+        "delete": reasons["delete"] is None,
         "routes_delete": reasons["routes_delete"] is None,
         # V111: the effective answer, never the raw org flag.
         "rules_edit": _can_edit_network_rules(user) and can_edit_rules(user)[0],
@@ -638,6 +641,33 @@ def network_detail(request, network_id):
     net = network_qs(request).filter(network_id=network_id).first()
     if not net:
         return JsonResponse({"error": "not found"}, status=404)
+    if request.method == "DELETE":
+        # V116: the view owns the controller step because `Networks.delete()`
+        # drops `delete_network()`'s result, so a refusal decided inside the
+        # model would already have destroyed the controller network.
+        allowed, rule = can_delete_network(request.user, net)
+        if not allowed:
+            return JsonResponse({"error": "not allowed", "rule": rule}, status=403)
+        members = Members.objects.filter(network=net).count()
+        if members:
+            return JsonResponse({"error": "network has members", "members": members}, status=400)
+        filters = net.webfiltersorg_set.count()
+        if filters:
+            return JsonResponse({"error": "network has web filters", "webfilters": filters}, status=400)
+        status, _payload = _zerotier(net).delete_network_ex(net.network_id)
+        if status is None:
+            return _controller_unreachable()
+        if status >= 400:
+            return JsonResponse(
+                {"error": "controller refused delete", "rule": "controller_refused_delete"},
+                status=409,
+            )
+        # V121: instance path with the controller step handled above; a queryset
+        # delete would skip it and leak `RestrictedError`.
+        net.delete(sync_controller=False)
+        return JsonResponse({"deleted": network_id})
+    if request.method != "GET":
+        return JsonResponse({"error": "method not allowed"}, status=405)
     return JsonResponse({
         "network_id": net.network_id,
         "name": net.name,

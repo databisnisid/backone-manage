@@ -113,16 +113,16 @@ class Networks(models.Model):
     def __str__(self):
         return "%s" % self.name
 
-    def delete(self, using=None, keep_parents=False):
-        zt = Zerotier(self.controller.uri, self.controller.token)
-        zt.delete_network(self.network_id)
+    def delete(self, using=None, keep_parents=False, sync_controller=True):
+        # V116/V121: the SPA delete view performs the controller call itself (it
+        # must read the status and refuse before touching the row), so it passes
+        # `sync_controller=False`. The Wagtail admin keeps the default.
+        if sync_controller:
+            zt = Zerotier(self.controller.uri, self.controller.token)
+            zt.delete_network(self.network_id)
 
-        """
-        Exception Handle 
-        Check for WebFiltersOrg
-        """
         try:
-            return super(Networks, self).delete()
+            return super(Networks, self).delete(using=using, keep_parents=keep_parents)
         except models.RestrictedError as e:
             raise ValidationError(_(str(e)))
 

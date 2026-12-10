@@ -193,6 +193,12 @@ export function updateNetwork(networkId: string, data: { name?: string; descript
   });
 }
 
+export function deleteNetwork(networkId: string): Promise<{ deleted: string }> {
+  return api<{ deleted: string }>(`/api/app/networks/${networkId}/`, {
+    method: "DELETE",
+  });
+}
+
 // ── Controllers ──
 export function fetchControllers(): Promise<Controller[]> {
   return api<Controller[]>("/api/app/controllers/");
