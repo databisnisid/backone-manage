@@ -120,12 +120,26 @@
               <USelect v-model="form.network_id" :items="networkItems" @update:model-value="loadOptions" />
             </UFormField>
             <UFormField label="Controller member" name="member_id" required>
-              <USelect
-                v-model="form.member_id"
-                :items="memberItems"
-                :loading="loadingOptions"
-                placeholder="Select a member that joined this network…"
-              />
+              <div class="flex items-center gap-2">
+                <USelect
+                  v-model="form.member_id"
+                  :items="memberItems"
+                  :loading="loadingOptions"
+                  placeholder="Select a member that joined this network…"
+                  class="min-w-0 flex-1"
+                />
+                <UTooltip text="Reload controller member list">
+                  <UButton
+                    icon="i-lucide-refresh"
+                    size="sm"
+                    color="neutral"
+                    variant="outline"
+                    aria-label="Reload controller member list"
+                    :loading="loadingOptions"
+                    @click="refreshOptions"
+                  />
+                </UTooltip>
+              </div>
             </UFormField>
             <UFormField label="Name" name="name">
               <UInput v-model="form.name" placeholder="Defaults to NET-<network> MEMBER-<id>" />
@@ -209,23 +223,36 @@ async function openAdopt() {
   }
   if (!form.network_id && networks.value.length) {
     form.network_id = networks.value[0].network_id;
-    await loadOptions();
   }
+  // Every open refetches: a retained network id is not a reason to show a
+  // list frozen at the first open (§V123).
+  await refreshOptions();
 }
 
-async function loadOptions() {
-  form.member_id = "";
-  options.value = [];
+/** Fetch only; keeps the selection while the fresh list still has it (§V123). */
+async function refreshOptions() {
   if (!form.network_id) return;
+  const previous = form.member_id;
   loadingOptions.value = true;
   error.value = "";
   try {
-    options.value = await fetchControllerMembers(form.network_id);
+    const fresh = await fetchControllerMembers(form.network_id);
+    options.value = fresh;
+    form.member_id = fresh.some((o) => o.member_id === previous) ? previous : "";
   } catch (e: any) {
+    // Keep the previous list and selection: a controller timeout must never
+    // read as "nobody joined".
     error.value = e?.data?.error || "Could not reach the controller";
   } finally {
     loadingOptions.value = false;
   }
+}
+
+/** Network changed: the old selection belongs to another network. */
+async function loadOptions() {
+  form.member_id = "";
+  options.value = [];
+  await refreshOptions();
 }
 
 async function submit() {

@@ -4,7 +4,7 @@
 
     <div class="flex flex-col items-center justify-center relative z-10">
       <div class="flex flex-col items-center mb-8">
-        <img :src="branding.logo" :alt="branding.title ?? 'BackOne'" class="w-40 h-40 opacity-90 drop-shadow-2xl object-contain animate-bounce" />
+        <img :src="branding.logo" :alt="branding.title ?? BRAND_FALLBACK" class="w-40 h-40 opacity-90 drop-shadow-2xl object-contain animate-bounce" />
       </div>
 
       <div class="w-full max-w-md bg-(--ui-bg) text-default rounded-lg shadow p-8">
@@ -74,6 +74,7 @@ definePageMeta({ layout: false });
 import { useBackendStore } from "~/stores/backend";
 import { useAuthStore } from "~/stores/auth";
 import { loginToBackend } from "~/utils/api";
+import { BRAND_FALLBACK } from "~/stores/branding";
 
 const backend = useBackendStore();
 const branding = useBrandingStore();

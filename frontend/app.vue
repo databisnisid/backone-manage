@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { BRAND_FALLBACK } from "~/stores/branding";
 const colorMode = useColorMode();
 const color = computed(() => (colorMode.value === "dark" ? "#1b1718" : "white"));
 const branding = useBrandingStore();
@@ -7,7 +8,7 @@ const branding = useBrandingStore();
 // below swap in the branded assets — no reload, no bundle write (§V99).
 branding.ensureInit();
 
-const brandTitle = computed(() => branding.title ?? "BackOne");
+const brandTitle = computed(() => branding.title ?? BRAND_FALLBACK);
 useHead({
   titleTemplate: (title?: string) => (title ? `${title} · ${brandTitle.value}` : brandTitle.value),
   link: [{ rel: "icon", href: computed(() => branding.favicon) }],

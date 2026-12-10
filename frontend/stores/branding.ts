@@ -3,6 +3,9 @@ import { useBackendStore } from "~/stores/backend";
 import { fetchBranding } from "~/utils/api";
 import type { Branding } from "~/types/api";
 
+/** Shipped fallback brand for a deployment whose `Site` carries no `site_name` (§V122). */
+export const BRAND_FALLBACK = "BackOne Central";
+
 /** Bundled fallbacks: an unset slot keeps the shipped BackOne asset (§V99). */
 const DEFAULTS: Branding = {
   title: null,

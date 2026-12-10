@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { BRAND_FALLBACK } from "~/stores/branding";
 import type { NavigationMenuItem } from "@nuxt/ui";
 
 const auth = useAuthStore();
@@ -71,9 +72,9 @@ async function logout() {
       <template #header="{ collapsed }">
         <NuxtLink to="/" class="flex items-center gap-2 px-2 py-1 font-semibold">
           <span class="flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-md bg-(--ui-elevated)">
-            <img :src="branding.logoDashboard" :alt="branding.title ?? 'BackOne'" class="h-7 w-7 object-contain" />
+            <img :src="branding.logoDashboard" :alt="branding.title ?? BRAND_FALLBACK" class="h-7 w-7 object-contain" />
           </span>
-          <span v-if="!collapsed" class="truncate text-sm">{{ branding.title ?? "BackOne" }}</span>
+          <span v-if="!collapsed" class="truncate text-sm">{{ branding.title ?? BRAND_FALLBACK }}</span>
         </NuxtLink>
       </template>
 
