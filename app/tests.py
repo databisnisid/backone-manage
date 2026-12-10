@@ -1535,6 +1535,24 @@ class MqttListApiTests(TestCase):
             Mqtt(member_id="node-foreign", hostname="host-f").save()
         self.assertEqual([r["member_id"] for r in self._rows()], ["node-a"])
 
+    def test_admin_listing_matches_endpoint_scope(self):
+        """V127: Wagtail MQTT snippet listing uses the same member scope."""
+        from types import SimpleNamespace
+
+        from mqtt.models import Mqtt
+        from mqtt.wagtail_hooks import MqttAdmin
+
+        self.assertEqual(Mqtt.objects.count(), 2)
+        request = SimpleNamespace(user=self.user)
+        self.assertEqual(
+            [m.member_id for m in MqttAdmin().get_queryset(request)],
+            ["node-a"],
+        )
+        superuser = User.objects.create_superuser(username="root", password="x")
+        self.assertEqual(
+            MqttAdmin().get_queryset(SimpleNamespace(user=superuser)).count(), 2
+        )
+
     def test_freshness_uses_elapsed_time_and_has_no_presence_key(self):
         from datetime import timedelta
 
