@@ -1,5 +1,5 @@
 <template>
-  <div class="space-y-4">
+  <div v-if="enabled" class="space-y-4">
     <div class="flex items-center justify-between">
       <h2 class="text-lg font-semibold">Monitor History</h2>
       <UInput v-model="search" icon="i-lucide-search" placeholder="Search member, problem, network" class="w-72" />
@@ -45,6 +45,9 @@
       Showing the 500 most recently solved problems.
     </p>
   </div>
+  <p v-else class="text-sm text-(--ui-text-dimmed)">
+    Monitor is not enabled for your organization.
+  </p>
 </template>
 
 <script setup lang="ts">
@@ -54,7 +57,8 @@ import { fmtDateTime, fmtRelative } from "~/utils/format";
 const auth = useAuthStore();
 await requireAuth();
 const rows = ref<MonitorHistoryRow[]>([]);
-if (auth.loggedIn) {
+const enabled = computed(() => !!auth.me?.features.is_nms);
+if (enabled.value) {
   rows.value = await fetchMonitorHistory();
 }
 const now = useNow();

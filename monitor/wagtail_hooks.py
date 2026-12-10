@@ -23,6 +23,7 @@ from wagtail.admin.panels import (
 )
 from django.utils.translation import gettext as _
 from django.conf import settings
+from config.utils import feature_enabled
 from django.utils import timezone
 
 # from datetime import datetime, timedelta
@@ -101,6 +102,12 @@ class MonitorItemsAdmin(ModelAdmin):
     menu_icon = "list-ul"
     list_display = ("name", "item_id")
 
+    def get_queryset(self, request):
+        user = get_current_user()
+        if not feature_enabled(user, "is_nms"):
+            return MonitorItems.objects.none()
+        return MonitorItems.objects.all()
+
 
 class MonitorRulesAdmin(ModelAdmin):
     model = MonitorRules
@@ -150,6 +157,8 @@ class MonitorRulesAdmin(ModelAdmin):
 
     def get_queryset(self, request):
         current_user = get_current_user()
+        if not feature_enabled(current_user, "is_nms"):
+            return MonitorRules.objects.none()
         if not current_user.is_superuser:
             if current_user.organization.is_no_org:
                 return MonitorRules.objects.filter(user=current_user)
@@ -288,6 +297,8 @@ class MemberProblemsHistoryAdmin(ModelAdmin):
 
     def get_queryset(self, request):
         current_user = get_current_user()
+        if not feature_enabled(current_user, "is_nms"):
+            return MemberProblemsDone.objects.none()
         if not current_user.is_superuser:
             if current_user.organization.is_no_org:
                 # return MemberProblems.objects.filter(member__user=current_user)
@@ -401,6 +412,8 @@ class OperationalTimeAdmin(ModelAdmin):
 
     def get_queryset(self, request):
         current_user = get_current_user()
+        if not feature_enabled(current_user, "is_nms"):
+            return OperationalTime.objects.none()
         if not current_user.is_superuser:
             if current_user.organization.is_no_org:
                 return OperationalTime.objects.filter(user=current_user)

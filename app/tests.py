@@ -2021,7 +2021,9 @@ class MonitorMenuApiTests(TestCase):
 
     @classmethod
     def setUpTestData(cls):
-        cls.features = Features.objects.create(name="Mon", number_of_member=10)
+        cls.features = Features.objects.create(
+            name="Mon", number_of_member=10, is_nms=True
+        )
 
         def make_org(name, no_org=False):
             org = Organizations(name=name, features=cls.features, is_no_org=no_org)
@@ -2744,3 +2746,152 @@ class QuantumWorkerTests(_Seeded):
         )
         # The rejected fetch wrote nothing: the row Members.save() seeded stands.
         self.assertEqual(MemberPeers.objects.get(member_id="qw-c").peers, before)
+
+
+class FeatureGateTests(TestCase):
+    """T98/T101: `is_nms` / `is_webfilter` gate both surfaces (V128-V131)."""
+
+    # `app_monitor_items_detail` is left out: it is superuser-only by V78, so a
+    # tenant's 403 there says nothing about the flag.
+    MONITOR_ROUTES = [
+        ("get", "app_monitor_rules", []),
+        ("get", "app_monitor_rules_detail", [1]),
+        ("get", "app_monitor_items", []),
+        ("get", "app_monitor_history", []),
+        ("get", "app_operational_times", []),
+        ("get", "app_operational_time_detail", [1]),
+    ]
+    WEBFILTER_ROUTES = [
+        ("get", "app_webfilters", []),
+        ("get", "app_webfilters_org", []),
+        ("get", "app_webfilters_detail", [1]),
+        ("get", "app_webfilters_members_list", [1]),
+        ("post", "app_webfilters_members_add", [1]),
+        ("delete", "app_webfilters_members_remove", [1, 1]),
+    ]
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.features_off = Features.objects.create(name="GateOff")
+        cls.features_on = Features.objects.create(
+            name="GateOn", is_nms=True, is_webfilter=True
+        )
+
+        def make_org(name, features):
+            with mock.patch.object(Controllers, "save", autospec=True):
+                org = Organizations(name=name, features=features)
+                org.save()
+            return org
+
+        cls.org_off = make_org("GateOrgOff", cls.features_off)
+        cls.org_on = make_org("GateOrgOn", cls.features_on)
+        # V132: `save()` backfills row 1, so a null `features` is only reachable
+        # through a raw update - exactly the state the helper must not crash on.
+        org_null = make_org("GateOrgNull", cls.features_off)
+        Organizations.objects.filter(pk=org_null.pk).update(features=None)
+        cls.org_null = Organizations.objects.get(pk=org_null.pk)
+
+        cls.u_off = User.objects.create_user(
+            username="gate-off", email="go@t.co", password="x", organization=cls.org_off
+        )
+        cls.u_on = User.objects.create_user(
+            username="gate-on", email="gn@t.co", password="x", organization=cls.org_on
+        )
+        cls.u_null = User.objects.create_user(
+            username="gate-null", email="gl@t.co", password="x", organization=cls.org_null
+        )
+        cls.admin = User.objects.create_superuser(
+            username="gate-admin", email="ga@t.co", password="x"
+        )
+
+    def _call(self, user, method, name, args):
+        self.client.force_login(user)
+        return getattr(self.client, method)(reverse(name, args=args))
+
+    def test_flag_off_tenant_is_403_on_every_monitor_route(self):
+        for method, name, args in self.MONITOR_ROUTES:
+            with self.subTest(route=name):
+                r = self._call(self.u_off, method, name, args)
+                self.assertEqual(r.status_code, 403)
+                self.assertEqual(r.json(), {"error": "forbidden"})
+
+    def test_flag_off_tenant_is_403_on_every_webfilter_route(self):
+        for method, name, args in self.WEBFILTER_ROUTES:
+            with self.subTest(route=name):
+                r = self._call(self.u_off, method, name, args)
+                self.assertEqual(r.status_code, 403)
+                self.assertEqual(r.json(), {"error": "forbidden"})
+
+    def test_featureless_org_is_403_not_500(self):
+        for method, name, args in self.MONITOR_ROUTES + self.WEBFILTER_ROUTES:
+            with self.subTest(route=name):
+                self.assertEqual(
+                    self._call(self.u_null, method, name, args).status_code, 403
+                )
+
+    def test_flag_on_tenant_passes_the_gate(self):
+        for method, name, args in self.MONITOR_ROUTES + self.WEBFILTER_ROUTES:
+            with self.subTest(route=name):
+                self.assertNotEqual(
+                    self._call(self.u_on, method, name, args).status_code, 403
+                )
+
+    def test_superuser_passes_the_gate(self):
+        for method, name, args in self.MONITOR_ROUTES + self.WEBFILTER_ROUTES:
+            with self.subTest(route=name):
+                self.assertNotEqual(
+                    self._call(self.admin, method, name, args).status_code, 403
+                )
+
+    def test_me_exposes_both_flags(self):
+        self.client.force_login(self.u_off)
+        features = self.client.get(reverse("app_me")).json()["features"]
+        self.assertIs(features["is_nms"], False)
+        self.assertIs(features["webfilter"], False)
+        self.client.force_login(self.u_on)
+        features = self.client.get(reverse("app_me")).json()["features"]
+        self.assertIs(features["is_nms"], True)
+        self.assertIs(features["webfilter"], True)
+
+    def _admin_qs(self, module, admin_cls, user):
+        request = mock.Mock()
+        request.user = user
+        with mock.patch(f"{module}.get_current_user", return_value=user):
+            return admin_cls().get_queryset(request)
+
+    def test_admin_querysets_return_empty_not_none(self):
+        from monitor.wagtail_hooks import (
+            MemberProblemsHistoryAdmin,
+            MonitorItemsAdmin,
+            MonitorRulesAdmin,
+            OperationalTimeAdmin,
+        )
+        from webfilters.wagtail_hooks import (
+            WebFiltersMembersAdmin,
+            WebFiltersMembersListAdmin,
+            WebfiltersAdmin,
+        )
+
+        cases = [
+            ("monitor.wagtail_hooks", MonitorItemsAdmin),
+            ("monitor.wagtail_hooks", MonitorRulesAdmin),
+            ("monitor.wagtail_hooks", OperationalTimeAdmin),
+            ("monitor.wagtail_hooks", MemberProblemsHistoryAdmin),
+            ("webfilters.wagtail_hooks", WebfiltersAdmin),
+            ("webfilters.wagtail_hooks", WebFiltersMembersListAdmin),
+            ("webfilters.wagtail_hooks", WebFiltersMembersAdmin),
+        ]
+        for module, admin_cls in cases:
+            for user in (self.u_off, self.u_null):
+                with self.subTest(admin=admin_cls.__name__, user=user.username):
+                    qs = self._admin_qs(module, admin_cls, user)
+                    self.assertIsNotNone(qs)
+                    self.assertTrue(qs.query.is_empty())
+            # Flag on: the branch falls through to its pre-existing scope. An
+            # empty result there is data-dependent (no `WebFiltersOrg` mapping),
+            # so only the type is asserted.
+            with self.subTest(admin=admin_cls.__name__, user="flag-on"):
+                from django.db.models import QuerySet
+
+                self.assertIsInstance(self._admin_qs(module, admin_cls, self.u_on), QuerySet)
+

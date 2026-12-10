@@ -19,6 +19,7 @@ from django.utils.translation import gettext as _
 from django.conf import settings
 from crum import get_current_user
 from licenses.utils import is_license_valid
+from config.utils import feature_enabled
 
 
 class WebFiltersOrgAdmin(ModelAdmin):
@@ -104,6 +105,8 @@ class WebfiltersAdmin(ModelAdmin):
     permission_helper_class = WebfiltersPermissionHelper
 
     def get_queryset(self, request):
+        if not feature_enabled(request.user, "is_webfilter"):
+            return WebFilters.objects.none()
         if not request.user.is_superuser:
             if request.user.organization.is_no_org:
                 return WebFilters.objects.filter(user=request.user)
@@ -200,6 +203,8 @@ class WebFiltersMembersListAdmin(ModelAdmin):
     # search_fields = ('organization', 'uuid',)
 
     def get_queryset(self, request):
+        if not feature_enabled(request.user, "is_webfilter"):
+            return WebFiltersMembersList.objects.none()
         if request.user.is_superuser:
             return WebFiltersMembersList.objects.filter(is_waf=True)
         else:
@@ -237,6 +242,8 @@ class WebFiltersMembersAdmin(ModelAdmin):
     # permission_helper_class = WebfiltersPermissionHelper
 
     def get_queryset(self, request):
+        if not feature_enabled(request.user, "is_webfilter"):
+            return WebFiltersMembers.objects.none()
         if request.user.is_superuser:
             return WebFiltersMembers.objects.all()
         else:

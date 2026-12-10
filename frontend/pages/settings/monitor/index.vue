@@ -1,5 +1,5 @@
 <template>
-  <div class="space-y-4">
+  <div v-if="enabled" class="space-y-4">
     <div class="flex items-center justify-between">
       <h2 class="text-lg font-semibold">Monitor Rules</h2>
       <UButton icon="i-lucide-plus" label="Create Rule" @click="openCreate" />
@@ -56,15 +56,24 @@
       </template>
     </UModal>
   </div>
+  <p v-else class="text-sm text-(--ui-text-dimmed)">
+    Monitor is not enabled for your organization.
+  </p>
 </template>
 
 <script setup lang="ts">
 import type { MonitorRule, MonitorItem } from "~/types/api";
 import { apiErrorText } from "~/utils/api";
 
+const auth = useAuthStore();
+await requireAuth();
+const enabled = computed(() => !!auth.me?.features.is_nms);
+
 const rules = ref<MonitorRule[]>([]);
 const items = ref<MonitorItem[]>([]);
-[rules.value, items.value] = await Promise.all([fetchMonitorRules(), fetchMonitorItems()]);
+if (enabled.value) {
+  [rules.value, items.value] = await Promise.all([fetchMonitorRules(), fetchMonitorItems()]);
+}
 
 const showModal = ref(false);
 const editing = ref<MonitorRule | null>(null);

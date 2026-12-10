@@ -1,5 +1,5 @@
 <template>
-  <div class="space-y-4">
+  <div v-if="enabled" class="space-y-4">
     <div class="flex items-center justify-between">
       <h2 class="text-lg font-semibold">Operational Time</h2>
       <UButton icon="i-lucide-plus" label="Create" @click="openCreate" />
@@ -76,6 +76,9 @@
       </template>
     </UModal>
   </div>
+  <p v-else class="text-sm text-(--ui-text-dimmed)">
+    Monitor is not enabled for your organization.
+  </p>
 </template>
 
 <script setup lang="ts">
@@ -95,7 +98,8 @@ const operationalTimes = ref<OperationalTime[]>([]);
 const networks = ref<Network[]>([]);
 const auth = useAuthStore();
 await requireAuth();
-if (auth.loggedIn) {
+const enabled = computed(() => !!auth.me?.features.is_nms);
+if (enabled.value) {
   [operationalTimes.value, networks.value] = await Promise.all([
     fetchOperationalTimes(),
     api<Network[]>("/api/app/networks/"),

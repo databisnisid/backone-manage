@@ -9,6 +9,19 @@ from django.core.exceptions import ObjectDoesNotExist
 from django.utils import timezone
 
 
+def feature_enabled(user, flag):
+    """V128: one `Features` flag answer for both surfaces.
+
+    Superuser passes unconditionally (V129); null org/`features` is flag-off,
+    not a crash - `Organizations.features` is SET_NULL (V132).
+    """
+    if user is not None and user.is_superuser:
+        return True
+    org = getattr(user, "organization", None)
+    features = org.features if org else None
+    return bool(features and getattr(features, flag, False))
+
+
 def to_json(data):
     try:
         return json.loads(data.replace("'", '"'))

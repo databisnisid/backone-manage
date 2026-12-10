@@ -19,6 +19,10 @@ export interface MeResponse {
     is_2fa: boolean;
     is_mailauth_no_password: boolean;
     network_rules: boolean;
+    /** V129: Monitor entitlement, superuser exempt. */
+    is_nms: boolean;
+    /** V130: Web Filters entitlement, superuser exempt. */
+    webfilter: boolean;
   };
   permissions: MemberPermissions;
   /** SPEC V106-V113: server-computed network write capabilities. */

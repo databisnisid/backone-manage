@@ -1,5 +1,5 @@
 <template>
-  <div class="space-y-4">
+  <div v-if="enabled" class="space-y-4">
     <div class="flex items-center justify-between">
       <h2 class="text-lg font-semibold">Monitor Items</h2>
       <UButton v-if="auth.isSuperuser" icon="i-lucide-plus" label="Create Item" @click="openCreate" />
@@ -57,6 +57,9 @@
       </template>
     </UModal>
   </div>
+  <p v-else class="text-sm text-(--ui-text-dimmed)">
+    Monitor is not enabled for your organization.
+  </p>
 </template>
 
 <script setup lang="ts">
@@ -65,9 +68,10 @@ import { apiErrorText } from "~/utils/api";
 
 const auth = useAuthStore();
 await requireAuth();
+const enabled = computed(() => !!auth.me?.features.is_nms);
 const items = ref<MonitorItem[]>([]);
 const error = ref("");
-if (auth.loggedIn) {
+if (enabled.value) {
   items.value = await fetchMonitorItems();
 }
 

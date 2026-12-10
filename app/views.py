@@ -18,6 +18,7 @@ from django.core.exceptions import ValidationError
 from django.utils import timezone
 from django.db import IntegrityError, transaction
 from django.db.models.deletion import ProtectedError, RestrictedError
+from config.utils import feature_enabled
 from django.utils.text import slugify
 
 from members.models import Members, MemberPeers
@@ -149,6 +150,13 @@ def _can_edit_network_rules(user):
     return bool(features and features.network_rules)
 
 
+def _feature_forbidden(request, flag):
+    """403 before any query for a caller whose org lacks the flag (V128-V130)."""
+    if feature_enabled(request.user, flag):
+        return None
+    return JsonResponse({"error": "forbidden"}, status=403)
+
+
 # V59 cap for the SPA telemetry list. `ponytail:` no server pagination — add
 # paging when >200 members' snapshots matter.
 MQTT_LIST_LIMIT = 200
@@ -176,6 +184,8 @@ def me(request):
                 settings, "IS_MAILAUTH_NO_PASSWORD", False
             ),
             "network_rules": _can_edit_network_rules(user),
+            "is_nms": feature_enabled(user, "is_nms"),
+            "webfilter": feature_enabled(user, "is_webfilter"),
         },
         "permissions": _member_permissions(user),
         "networks": _network_permissions(user),
@@ -997,6 +1007,9 @@ def member_peers(request, member_id):
 @never_cache
 def monitor_rules(request):
     """Org-scoped MonitorRules CRUD."""
+    denied = _feature_forbidden(request, "is_nms")
+    if denied:
+        return denied
     if request.method == "GET":
         rules = MonitorRules.objects.filter(organization=request.user.organization).select_related("item")
         data = [{
@@ -1050,6 +1063,9 @@ def monitor_rules(request):
 @never_cache
 def monitor_rules_detail(request, rule_id):
     """Org-scoped MonitorRules detail/update/delete."""
+    denied = _feature_forbidden(request, "is_nms")
+    if denied:
+        return denied
     rule = MonitorRules.objects.filter(id=rule_id, organization=request.user.organization).first()
     if not rule:
         return JsonResponse({"error": "not found"}, status=404)
@@ -1106,6 +1122,9 @@ def monitor_items(request):
     `item_id` is a keyword every tenant's rules resolve against, so a write is
     a shared-namespace change and stays behind `is_superuser` (V75 precedent).
     """
+    denied = _feature_forbidden(request, "is_nms")
+    if denied:
+        return denied
     if request.method == "GET":
         items = MonitorItems.objects.all().order_by("name")
         return JsonResponse([_monitor_item_payload(i) for i in items], safe=False)
@@ -1135,6 +1154,9 @@ def monitor_items(request):
 @never_cache
 def monitor_items_detail(request, item_id):
     """Single MonitorItems row — superuser-only writes (V78)."""
+    denied = _feature_forbidden(request, "is_nms")
+    if denied:
+        return denied
     denied = _license_superuser_only(request)
     if denied:
         return denied
@@ -1198,6 +1220,9 @@ def monitor_history(request):
 
     Read-only: the Wagtail admin stays the place problem history is written.
     """
+    denied = _feature_forbidden(request, "is_nms")
+    if denied:
+        return denied
     if request.method != "GET":
         return JsonResponse({"error": "method not allowed"}, status=405)
     problems = (
@@ -1212,6 +1237,9 @@ def monitor_history(request):
 @never_cache
 def webfilters_list(request):
     """Org-scoped WebFilters list."""
+    denied = _feature_forbidden(request, "is_webfilter")
+    if denied:
+        return denied
     if request.method != "GET":
         return JsonResponse({"error": "method not allowed"}, status=405)
     filters = WebFilters.objects.filter(organization=request.user.organization)
@@ -1230,6 +1258,9 @@ def webfilters_list(request):
 @never_cache
 def webfilters_org(request):
     """WebFiltersOrg — get org-to-network mapping, or create."""
+    denied = _feature_forbidden(request, "is_webfilter")
+    if denied:
+        return denied
     if request.method == "GET":
         org = WebFiltersOrg.objects.filter(organization=request.user.organization).first()
         if not org:
@@ -1266,6 +1297,9 @@ def webfilters_org(request):
 @never_cache
 def webfilters_detail(request, wf_id):
     """WebFilters detail/update/delete — org-scoped."""
+    denied = _feature_forbidden(request, "is_webfilter")
+    if denied:
+        return denied
     wf = WebFilters.objects.filter(id=wf_id, organization=request.user.organization).first()
     if not wf:
         return JsonResponse({"error": "not found"}, status=404)
@@ -1321,6 +1355,9 @@ def webfilters_detail(request, wf_id):
 @never_cache
 def webfilters_members_list(request, wf_id):
     """List members assigned to webfilter — org-scoped via webfilter FK."""
+    denied = _feature_forbidden(request, "is_webfilter")
+    if denied:
+        return denied
     if request.method != "GET":
         return JsonResponse({"error": "method not allowed"}, status=405)
     wf = WebFilters.objects.filter(id=wf_id, organization=request.user.organization).first()
@@ -1340,6 +1377,9 @@ def webfilters_members_list(request, wf_id):
 @never_cache
 def webfilters_members_add(request, wf_id):
     """Add member to webfilter — org-scoped via webfilter FK."""
+    denied = _feature_forbidden(request, "is_webfilter")
+    if denied:
+        return denied
     if request.method != "POST":
         return JsonResponse({"error": "method not allowed"}, status=405)
     wf = WebFilters.objects.filter(id=wf_id, organization=request.user.organization).first()
@@ -1370,6 +1410,9 @@ def webfilters_members_add(request, wf_id):
 @never_cache
 def webfilters_members_remove(request, wf_id, member_id):
     """Remove member from webfilter — org-scoped via webfilter FK."""
+    denied = _feature_forbidden(request, "is_webfilter")
+    if denied:
+        return denied
     if request.method != "DELETE":
         return JsonResponse({"error": "method not allowed"}, status=405)
     wf = WebFilters.objects.filter(id=wf_id, organization=request.user.organization).first()
@@ -1916,6 +1959,9 @@ def _resolve_ot_network(request, body):
 @never_cache
 def operational_times(request):
     """Org-scoped OperationalTime list + create (spec §I /api/app/operational-times/)."""
+    denied = _feature_forbidden(request, "is_nms")
+    if denied:
+        return denied
     if request.method == "GET":
         rows = _ot_qs(request).select_related("network").order_by("id")
         return JsonResponse([_operational_time_json(ot) for ot in rows], safe=False)
@@ -1948,6 +1994,9 @@ def operational_times(request):
 @never_cache
 def operational_time_detail(request, ot_id):
     """Org-scoped OperationalTime detail/update/delete."""
+    denied = _feature_forbidden(request, "is_nms")
+    if denied:
+        return denied
     ot = _ot_qs(request).filter(id=ot_id).first()
     if ot is None:
         return JsonResponse({"error": "not found"}, status=404)

@@ -38,14 +38,20 @@ if (!loggedIn) {
 }
 
 const navItems = computed(() => {
-  const items = [
-    { label: "WebFilters", icon: "i-lucide-shield", to: "/settings/webfilters" },
-    { label: "Monitor Rules", icon: "i-lucide-activity", to: "/settings/monitor" },
-    { label: "Monitor Items", icon: "i-lucide-list", to: "/settings/monitor-items" },
-    { label: "Monitor History", icon: "i-lucide-history", to: "/settings/monitor-history" },
-    { label: "Operational Time", icon: "i-lucide-clock", to: "/settings/operational-time" },
-    { label: "Access History", icon: "i-lucide-history", to: "/settings/access" },
-  ];
+  const features = auth.me?.features;
+  const items: { label: string; icon: string; to: string }[] = [];
+  if (features?.webfilter) {
+    items.push({ label: "WebFilters", icon: "i-lucide-shield", to: "/settings/webfilters" });
+  }
+  if (features?.is_nms) {
+    items.push(
+      { label: "Monitor Rules", icon: "i-lucide-activity", to: "/settings/monitor" },
+      { label: "Monitor Items", icon: "i-lucide-list", to: "/settings/monitor-items" },
+      { label: "Monitor History", icon: "i-lucide-history", to: "/settings/monitor-history" },
+      { label: "Operational Time", icon: "i-lucide-clock", to: "/settings/operational-time" },
+    );
+  }
+  items.push({ label: "Access History", icon: "i-lucide-history", to: "/settings/access" });
   if (auth.isSuperuser) {
     items.push(
       { label: "Zabbix", icon: "i-lucide-bar-chart", to: "/settings/zabbix" },

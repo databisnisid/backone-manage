@@ -1,5 +1,5 @@
 <template>
-  <div class="space-y-4">
+  <div v-if="enabled" class="space-y-4">
     <div class="flex items-center justify-between">
       <h2 class="text-lg font-semibold">Web Filters</h2>
       <UButton icon="i-lucide-plus" label="Create" @click="openCreate" />
@@ -51,13 +51,22 @@
       </template>
     </UModal>
   </div>
+  <p v-else class="text-sm text-(--ui-text-dimmed)">
+    Web Filters are not enabled for your organization.
+  </p>
 </template>
 
 <script setup lang="ts">
 import type { WebFilter } from "~/types/api";
 
+const auth = useAuthStore();
+await requireAuth();
+const enabled = computed(() => !!auth.me?.features.webfilter);
+
 const webfilters = ref<WebFilter[]>([]);
-webfilters.value = await fetchWebfilters();
+if (enabled.value) {
+  webfilters.value = await fetchWebfilters();
+}
 
 const showModal = ref(false);
 const editing = ref<WebFilter | null>(null);
