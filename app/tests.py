@@ -1443,6 +1443,8 @@ class MqttListApiTests(TestCase):
 
     @classmethod
     def setUpTestData(cls):
+        from django.contrib.auth.models import Permission
+
         cls.features = Features.objects.create(name="Telemetry", number_of_member=10)
         with mock.patch.object(Controllers, "save", autospec=True):
             cls.org = Organizations(name="TelemetryOrg", features=cls.features)
@@ -1458,6 +1460,15 @@ class MqttListApiTests(TestCase):
             cls.controller.save()
         cls.user = User.objects.create_user(
             username="mq-user", email="m@t.co", password="x", organization=cls.org
+        )
+        # V124: the list is gated on mqtt.view_mqtt.
+        cls.user.user_permissions.add(
+            Permission.objects.get(
+                content_type__app_label="mqtt", codename="view_mqtt"
+            )
+        )
+        cls.viewer_only = User.objects.create_user(
+            username="mq-viewer", email="v@t.co", password="x", organization=cls.org
         )
 
     def setUp(self):
@@ -1498,6 +1509,13 @@ class MqttListApiTests(TestCase):
     def test_requires_login(self):
         res = self.client.get(reverse("app_mqtt"))
         self.assertEqual(res.status_code, 302)
+
+    def test_denied_without_view_mqtt(self):
+        """V124: a member viewer without mqtt.view_mqtt gets 403, not rows."""
+        self.client.force_login(self.viewer_only)
+        res = self.client.get(reverse("app_mqtt"))
+        self.assertEqual(res.status_code, 403)
+        self.assertEqual(res.json(), {"error": "forbidden"})
 
     def test_foreign_org_and_orphan_rows_are_absent(self):
         from mqtt.models import Mqtt

@@ -121,7 +121,7 @@ def problem_qs(request):
 
 
 def _member_permissions(user):
-    """Server-side capability block for the SPA (SPEC §C).
+    """Server-side capability block for the SPA (SPEC §C, V124).
 
     The SPA reads this instead of re-deriving rules in TypeScript; the write
     views still re-check, because hiding a button is not enforcement.
@@ -134,6 +134,8 @@ def _member_permissions(user):
         "members_add": reasons["add"] is None,
         "members_change": reasons["change"] is None,
         "members_delete": reasons["delete"] is None,
+        # V124: the same permission the Wagtail MQTT snippet menu requires.
+        "mqtt_view": user.has_perm("mqtt.view_mqtt"),
         "reasons": reasons,
     }
 
@@ -2975,11 +2977,16 @@ def network_controller_members(request, network_id):
 @login_required
 @never_cache
 def mqtt_list(request):
-    """Read-only telemetry list for the SPA /mqtt page (SPEC V59, V60).
+    """Read-only telemetry list for the SPA /mqtt page (SPEC V59, V60, V124).
     `Mqtt.member_id` is a plain CharField with no FK and no org column, so the
     scope is resolved through this caller's member set. Newest snapshot first;
     the page searches in the browser.
     """
+
+    # V124: the same permission the Wagtail MQTT snippet menu requires, so the
+    # SPA is never the laxer door. Checked before any query.
+    if not request.user.has_perm("mqtt.view_mqtt"):
+        return JsonResponse({"error": "forbidden"}, status=403)
 
     if request.method != "GET":
         return JsonResponse({"error": "method not allowed"}, status=405)

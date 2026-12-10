@@ -82,9 +82,15 @@ const search = ref("");
 const rows = ref<MqttTelemetryRow[]>([]);
 
 const auth = useAuthStore();
-await requireAuth();
-if (auth.loggedIn) {
+const loggedIn = await requireAuth();
+// V124: the nav entry is hidden for the same condition, so a direct URL is
+// the only way here - the backend also 403s. Members keep their telemetry.
+if (!loggedIn) {
+  // requireAuth already redirected to /login/.
+} else if (auth.me?.permissions.mqtt_view) {
   rows.value = await fetchMqttRows();
+} else {
+  window.location.assign("/");
 }
 
 // V59: the backend caps and sorts; the page only filters what it received.

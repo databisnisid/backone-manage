@@ -46,6 +46,8 @@ export interface MemberPermissions {
   members_add: boolean;
   members_change: boolean;
   members_delete: boolean;
+  /** V124: `mqtt.view_mqtt`, the same permission the Wagtail menu requires. */
+  mqtt_view: boolean;
   reasons: {
     add: string | null;
     change: string | null;

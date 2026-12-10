@@ -24,8 +24,11 @@ const links = computed(() => {
       { label: "Dashboard", icon: "i-lucide-house", to: "/", onSelect: () => onSelect() },
       { label: "Members", icon: "i-lucide-users", to: "/members", onSelect: () => onSelect() },
       { label: "Networks", icon: "i-lucide-network", to: "/networks", onSelect: () => onSelect() },
-      { label: "MQTT", icon: "i-lucide-activity", to: "/mqtt", onSelect: () => onSelect() },
     ],
+    // V124: the same permission the backend re-checks; hiding is not enforcement.
+    ...(auth.me?.permissions.mqtt_view
+      ? [[{ label: "MQTT", icon: "i-lucide-activity", to: "/mqtt", onSelect: () => onSelect() }]]
+      : []),
   ];
   if (auth.isSuperuser) {
     items.push([
