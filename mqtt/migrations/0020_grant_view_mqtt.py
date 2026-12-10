@@ -1,51 +1,17 @@
-"""Grant `mqtt.view_mqtt` to whoever can already see members (SPEC V125).
+"""No-op placeholder (SPEC V125).
 
-`mqtt` permissions exist in every install but are granted nowhere, so the SPA
-menu gate (V124) would delete a menu the SPA offers today. MQTT is a read-only
-projection of member telemetry, so the holder set of `members.view_members` is
-the right seed.
+An earlier revision of this migration seeded `mqtt.view_mqtt` onto every holder
+of `members.view_members`. That granted the menu to every existing user and made
+the gate it shipped with a no-op, so the seeding is gone: `mqtt.*` permissions
+are created by `post_migrate` (`django/contrib/auth/apps.py:19`) and granted to
+nobody, which is the rule the Wagtail admin already enforces.
 
-The `Permission` row is created here with `get_or_create` rather than assumed:
-Django creates permissions in `post_migrate`, which fires after every migration
-(`django/contrib/auth/apps.py:19`, `django/core/management/commands/migrate.py:380`),
-so on a fresh or test database it does not exist yet at this point.
+Installations that ran the old body are cleaned up by
+`0021_revoke_seeded_view_mqtt`. The dependency list is kept so those
+installations still order 0021 after the accounts/members migrations it needs.
 """
 
 from django.db import migrations
-from django.db.models import Q
-
-
-def grant_view_mqtt(apps, schema_editor):
-    ContentType = apps.get_model("contenttypes", "ContentType")
-    Permission = apps.get_model("auth", "Permission")
-    Group = apps.get_model("auth", "Group")
-    User = apps.get_model("accounts", "User")
-    Mqtt = apps.get_model("mqtt", "Mqtt")
-    Members = apps.get_model("members", "Members")
-
-    ctype, _ = ContentType.objects.get_or_create(
-        app_label="mqtt", model="mqtt",
-    )
-    view_mqtt, _ = Permission.objects.get_or_create(
-        content_type=ctype,
-        codename="view_mqtt",
-        defaults={"name": "Can view MQTT"},
-    )
-    members_ctype, _ = ContentType.objects.get_or_create(
-        app_label="members", model="members",
-    )
-    view_members = Permission.objects.filter(
-        content_type=members_ctype, codename="view_members"
-    ).first()
-    if view_members is None:
-        return
-
-    for group in Group.objects.filter(permissions=view_members).distinct():
-        group.permissions.add(view_mqtt)
-    for user in User.objects.filter(
-        Q(user_permissions=view_members) | Q(groups__permissions=view_members)
-    ).distinct():
-        user.user_permissions.add(view_mqtt)
 
 
 class Migration(migrations.Migration):
@@ -56,6 +22,4 @@ class Migration(migrations.Migration):
         ("members", "0020_members_unique_network_member_id"),
     ]
 
-    operations = [
-        migrations.RunPython(grant_view_mqtt, migrations.RunPython.noop),
-    ]
+    operations = []
