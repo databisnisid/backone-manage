@@ -99,6 +99,38 @@ def _remote_id(serial):
     return m.group(1) if m else serial
 
 
+def _remote_urls(user, is_online, serial):
+    """`(ssh_url, web_url)` for one member (V58/V145).
+
+    Callers pass a row's resolved `is_online` and MQTT `serialnumber`; the
+    superuser bypass and the group-plus-feature gate live here so the list and
+    the detail payload cannot answer differently.
+    """
+    if not is_online:
+        return None, None
+    if user.is_superuser:
+        allow_ssh = allow_web = True
+    else:
+        features = user.organization.features if user.organization else None
+        granted = bool(
+            features
+            and user.groups.filter(name=settings.REMOTE_ACCESS_GROUP_NAME).exists()
+        )
+        allow_ssh = bool(granted and features.ssh)
+        allow_web = bool(granted and features.web)
+    if not (allow_ssh or allow_web):
+        return None, None
+    rid = _remote_id(serial)
+    if not rid:
+        return None, None
+    rtty = settings.RTTY_URI.rstrip("/")
+    rid = urllib.parse.quote(rid, safe="")
+    return (
+        f"{rtty}/rtty/{rid}" if allow_ssh else None,
+        f"{rtty}/web/{rid}/http/127.0.0.1:80/" if allow_web else None,
+    )
+
+
 def member_qs(request):
     """Org-scoped member queryset — mirrors Members.limit_choices_to_current_user."""
     if request.user.is_superuser:
@@ -281,30 +313,12 @@ def members(request):
             entry["mqtt"] = _mqtt_summary(m)
 
     # Remote access (V58): gates resolved once per request, not per row.
-    user = request.user
-    if user.is_superuser:
-        allow_ssh = allow_web = True
-    else:
-        features = user.organization.features if user.organization else None
-        in_group = user.groups.filter(name=settings.REMOTE_ACCESS_GROUP_NAME).exists()
-        granted = bool(features and in_group)
-        allow_ssh = granted and features.ssh
-        allow_web = granted and features.web
-    rtty = settings.RTTY_URI.rstrip("/")
     for entry in data:
-        entry["ssh_url"] = entry["web_url"] = None
-        if not (allow_ssh or allow_web) or not entry["is_online"]:
-            continue
-        serial = _remote_id(
-            getattr(mqtt_by_member_id.get(entry["member_id"]), "serialnumber", "")
+        entry["ssh_url"], entry["web_url"] = _remote_urls(
+            request.user,
+            entry["is_online"],
+            getattr(mqtt_by_member_id.get(entry["member_id"]), "serialnumber", ""),
         )
-        if not serial:
-            continue
-        rid = urllib.parse.quote(serial, safe="")
-        if allow_ssh:
-            entry["ssh_url"] = f"{rtty}/rtty/{rid}"
-        if allow_web:
-            entry["web_url"] = f"{rtty}/web/{rid}/http/127.0.0.1:80/"
     return JsonResponse(data, safe=False)
 
 @login_required
@@ -421,6 +435,15 @@ def member_telemetry(request, member_id):
             "created_at": m.created_at.isoformat() if m.created_at else None,
             "is_online": 1 if m.is_online() else 0,
         }
+    # V145: same gate and builder as the list, resolved from the row's own
+    # online answer and serial so the detail buttons cannot drift.
+    ssh_url, web_url = _remote_urls(
+        request.user,
+        data["member"]["is_online"],
+        getattr(m, "serialnumber", ""),
+    )
+    data["member"]["ssh_url"] = ssh_url
+    data["member"]["web_url"] = web_url
     return JsonResponse(data)
 
 @login_required

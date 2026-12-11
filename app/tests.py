@@ -1496,6 +1496,25 @@ class RemoteAccessTests(TestCase):
         self.assertIsNone(row["ssh_url"])
         self.assertIsNone(row["web_url"])
 
+    def _detail(self, user):
+        self.client.force_login(user)
+        return self.client.get(
+            reverse("app_member_telemetry", args=["node0001"])
+        ).json()["member"]
+
+    def test_detail_urls_match_the_list_for_every_gate(self):
+        """V145: the detail buttons answer exactly where the list row does."""
+        self._join_group()
+        row = self._rows(self.user)[0]
+        detail = self._detail(self.user)
+        self.assertEqual(detail["ssh_url"], row["ssh_url"])
+        self.assertEqual(detail["web_url"], row["web_url"])
+
+    def test_detail_urls_absent_without_the_group(self):
+        detail = self._detail(self.user)
+        self.assertIsNone(detail["ssh_url"])
+        self.assertIsNone(detail["web_url"])
+
     def test_remote_id_extracts_parenthesised_hex_and_keeps_bare_ids(self):
         from app.views import _remote_id
 

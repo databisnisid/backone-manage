@@ -132,6 +132,9 @@ export interface MemberDetailInfo {
   lat: number | null;
   lng: number | null;
   quantum: { ready: boolean; version: string } | null;
+  // V145: null when the viewer lacks the group/feature gate or the row is offline.
+  ssh_url: string | null;
+  web_url: string | null;
 }
 
 export interface TelemetryResponse {

@@ -66,6 +66,31 @@
             </template>
             {{ problemLabel }}
           </UBadge>
+          <!-- V145: same gate as the list; a null URL hides the button. -->
+          <UTooltip v-if="data.member.ssh_url" text="Remote SSH">
+            <UButton
+              :to="data.member.ssh_url"
+              target="_blank"
+              rel="noreferrer"
+              icon="i-lucide-terminal"
+              size="sm"
+              color="neutral"
+              variant="outline"
+              aria-label="Remote SSH"
+            />
+          </UTooltip>
+          <UTooltip v-if="data.member.web_url" text="Remote web">
+            <UButton
+              :to="data.member.web_url"
+              target="_blank"
+              rel="noreferrer"
+              icon="i-lucide-globe"
+              size="sm"
+              color="neutral"
+              variant="outline"
+              aria-label="Remote web"
+            />
+          </UTooltip>
         </div>
 
         <div class="grid gap-4 lg:grid-cols-2">
@@ -456,6 +481,9 @@ usePolledMembers(
       data.value.member.is_online = row.is_online;
       data.value.member.quantum = row.quantum;
       data.value.member.is_problem = row.is_problem;
+      // V145: the URLs follow `is_online`, so a tick retires a dead button.
+      data.value.member.ssh_url = row.ssh_url ?? null;
+      data.value.member.web_url = row.web_url ?? null;
     }
   },
   () => saving.value,
