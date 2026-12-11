@@ -31,10 +31,10 @@
     >
       <button
         v-for="m in visible"
-        :key="m.member_id"
+        :key="m.id"
         type="button"
         class="flex w-full items-center gap-2 border-b border-default px-3 py-2 text-left text-sm last:border-0 hover:bg-(--ui-bg-elevated)"
-        :class="{ 'bg-(--ui-bg-elevated)': focusId === m.member_id }"
+        :class="{ 'bg-(--ui-bg-elevated)': focusId === m.id }"
         @click="focusMember(m)"
       >
         <span
@@ -118,7 +118,7 @@ function applyNow() {
 }
 function clearSearch() {
   query.value = "";
-  focusId.value = "";
+  focusId.value = null;
   if (debounceTimer) { clearTimeout(debounceTimer); debounceTimer = null; }
   renderMarkers();
   if (visible.value.length > 0) fitTo(visible.value);
@@ -314,10 +314,11 @@ const PICK_ZOOM = 17;
  *  so the pan lands at the working zoom. Writing `query` re-renders, so only
  *  that member stays drawn — the box must not claim one name while every other
  *  pin is still on the map. */
-const focusId = ref("");
+// V146: the PK, not `member_id` — one member id can sit on several networks.
+const focusId = ref<number | null>(null);
 let fromPick = false;
 function focusMember(m: Member & { lat: number; lng: number }) {
-  focusId.value = m.member_id;
+  focusId.value = m.id;
   listOpen.value = false;
   if (query.value !== m.name) {
     fromPick = true; // the watcher must not queue a second, competing fit

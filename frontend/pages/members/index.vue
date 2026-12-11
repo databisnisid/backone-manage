@@ -39,7 +39,7 @@
             <tbody>
               <tr
                 v-for="m in filteredMembers"
-                :key="m.member_id"
+                :key="m.id"
                 class="cursor-pointer border-b border-default last:border-0 hover:bg-(--ui-bg-elevated)"
                 @click="navigateToMember(m.member_id)"
               >
@@ -210,9 +210,9 @@ const error = ref("");
 // screen — never a wholesale replace, so an open modal and the row order hold.
 usePolledMembers(
   (rows) => {
-    const byId = new Map(rows.map((r) => [r.member_id, r]));
+    const byId = new Map(rows.map((r) => [r.id, r]));
     for (const m of members.value) {
-      const fresh = byId.get(m.member_id);
+      const fresh = byId.get(m.id);
       if (fresh) mergeMemberRow(m, fresh);
     }
   },
