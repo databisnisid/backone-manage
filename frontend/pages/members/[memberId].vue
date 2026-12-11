@@ -28,13 +28,44 @@
     <template #body>
       <div v-if="data" class="grid gap-4 p-4">
 
-        <!-- Status banner -->
-        <div
-          class="rounded-lg border p-3 text-sm font-medium"
-          :class="data.member.is_online ? 'border-emerald-700/40 bg-emerald-500/10 text-emerald-600' : 'border-default bg-(--ui-bg) text-(--ui-text-dimmed)'"
-        >
-          {{ onlineLabel }}
-          <template v-if="data.member.is_problem"> · Open problem</template>
+        <!-- V144: status and security live as badges here, not as rows. -->
+        <div class="flex flex-wrap items-center gap-2">
+          <UBadge
+            :color="data.member.is_online ? 'success' : 'neutral'"
+            variant="subtle"
+            size="md"
+          >
+            <template #leading>
+              <span :class="['size-2 rounded-full', data.member.is_online ? 'bg-emerald-500' : 'bg-gray-400']" />
+            </template>
+            {{ onlineLabel }}
+          </UBadge>
+          <UBadge
+            v-if="data.member.quantum"
+            :color="data.member.quantum.ready ? 'success' : 'neutral'"
+            variant="subtle"
+            size="md"
+            :title="`BackOne ${data.member.quantum.version}`"
+          >
+            <template #leading>
+              <UIcon
+                :name="data.member.quantum.ready ? 'i-lucide-atom' : 'i-lucide-lock'"
+                class="size-3.5"
+              />
+            </template>
+            {{ data.member.quantum.ready ? "Quantum Ready" : "Classic" }}
+          </UBadge>
+          <UBadge
+            v-if="data.member.is_problem"
+            color="error"
+            variant="subtle"
+            size="md"
+          >
+            <template #leading>
+              <UIcon name="i-lucide-alert-triangle" class="size-3.5" />
+            </template>
+            {{ problemLabel }}
+          </UBadge>
         </div>
 
         <div class="grid gap-4 lg:grid-cols-2">
@@ -49,31 +80,6 @@
               <div>
                 <dt class="text-(--ui-text-dimmed)">IP</dt>
                 <dd class="mt-0.5 font-mono text-xs">{{ displayIp }}</dd>
-              </div>
-              <div>
-                <dt class="text-(--ui-text-dimmed)">Status</dt>
-                <dd class="mt-0.5">{{ data.member.is_online ? "online" : "offline" }}</dd>
-              </div>
-              <div>
-                <dt class="text-(--ui-text-dimmed)">Security</dt>
-                <dd class="mt-0.5">
-                  <UBadge
-                    v-if="data.member.quantum"
-                    :color="data.member.quantum.ready ? 'success' : 'neutral'"
-                    variant="subtle"
-                    size="sm"
-                    :title="`BackOne ${data.member.quantum.version}`"
-                  >
-                    <template #leading>
-                      <UIcon
-                        :name="data.member.quantum.ready ? 'i-lucide-atom' : 'i-lucide-lock'"
-                        class="size-3.5"
-                      />
-                    </template>
-                    {{ data.member.quantum.ready ? "Quantum Ready" : "Classic" }}
-                  </UBadge>
-                  <span v-else>—</span>
-                </dd>
               </div>
               <div>
                 <dt class="text-(--ui-text-dimmed)">Network</dt>
@@ -438,14 +444,19 @@ if (auth.loggedIn) {
   }
 }
 
-// V143: one `is_online` — the poller writes onto the object the template
-// already reads, so the banner, the Status row and the title agree.
+// V143/V144: one status surface — the poller writes the badge fields onto the
+// object the template already reads, so the badges, the title and the problem
+// list agree without a reload.
 usePolledMembers(
   (rows) => {
     const row = rows.find(
       (r) => r.member_id === route.params.memberId,
     );
-    if (row && data.value) data.value.member.is_online = row.is_online;
+    if (row && data.value) {
+      data.value.member.is_online = row.is_online;
+      data.value.member.quantum = row.quantum;
+      data.value.member.is_problem = row.is_problem;
+    }
   },
   () => saving.value,
 );
@@ -612,6 +623,10 @@ function fmtBytes(n: number): string {
 
 const onlineLabel = computed(() =>
   data.value?.member.is_online ? "Online" : "Offline",
+);
+// V144: the badge says which problem is open, not just that one is.
+const problemLabel = computed(
+  () => data.value?.problems?.[0]?.problem || "Open problem",
 );
 const displayIp = computed(
   () => data.value?.mqtt?.ipaddress || data.value?.member.ipaddress || "—",
