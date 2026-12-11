@@ -1188,7 +1188,14 @@ class MemberWriteApiTests(TestCase):
         self.assertEqual(r.status_code, 200)
         self.assertEqual(
             r.json(),
-            [{"member_id": "fresh00001", "authorized": True, "ipaddress": "10.0.0.8"}],
+            [
+                {
+                    "member_id": "fresh00001",
+                    "authorized": True,
+                    "ipaddress": "10.0.0.8",
+                    "is_bridge": False,
+                }
+            ],
         )
 
     def test_me_permissions_block(self):
@@ -1314,6 +1321,66 @@ class MemberWriteApiTests(TestCase):
         r = self.client.get(reverse("app_geocode"))
         self.assertEqual(r.status_code, 400)
         self.assertIn("address", r.json()["error"])
+
+    def test_adopt_honors_ip_and_toggles(self):
+        """V134: the four Add-modal fields reach the row unchanged."""
+        r, save = self._adopt(
+            self.writer, ipaddress="10.0.0.9", is_authorized=True, is_bridge=True
+        )
+        self.assertEqual(r.status_code, 201)
+        row = save.call_args.args[0]
+        self.assertEqual(row.ipaddress, "10.0.0.9")
+        self.assertTrue(row.is_authorized)
+        self.assertTrue(row.is_bridge)
+
+    def test_adopt_ip_outside_cidr_is_400(self):
+        r, save = self._adopt(self.writer, ipaddress="10.9.9.9")
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("ipaddress", r.json()["error"])
+        save.assert_not_called()
+
+    def test_adopt_unresolvable_address_creates_nothing(self):
+        """V137: write-or-reject - no row for an address that does not resolve."""
+        Features.objects.filter(pk=self.features.pk).update(geolocation=True)
+        with mock.patch(
+            "app.views._geocode_address",
+            return_value=(None, "address not found (ZERO_RESULTS)"),
+        ):
+            r, save = self._adopt(self.writer, address="Nowhere at all")
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("address not found", r.json()["error"]["address"][0])
+        save.assert_not_called()
+
+    def test_adopt_address_without_geolocation_is_403(self):
+        """V137: the gate is the server's answer, never a hidden field."""
+        with mock.patch("app.views._geocode_address") as geo:
+            r, save = self._adopt(self.writer, address="Jl. Sudirman")
+        self.assertEqual(r.status_code, 403)
+        self.assertIn("GeoLocation", r.json()["error"]["address"][0])
+        geo.assert_not_called()
+        save.assert_not_called()
+
+    def test_picker_reports_active_bridge(self):
+        """V136: the seed must carry the bridge value adoption will apply."""
+        info = {
+            "authorized": True,
+            "activeBridge": True,
+            "noAutoAssignIps": False,
+            "ipAssignments": ["10.0.0.8"],
+        }
+        self.client.force_login(self.writer)
+        with mock.patch(
+            "controllers.backend.Zerotier.list_members_ex",
+            return_value=(200, {"fresh00001": 1}),
+        ), mock.patch(
+            "controllers.backend.Zerotier.get_member_info_ex",
+            return_value=(200, info),
+        ):
+            r = self.client.get(
+                reverse("app_network_controller_members", args=["nwid_w"])
+            )
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(r.json()[0]["is_bridge"])
 
 
 class RemoteAccessTests(TestCase):

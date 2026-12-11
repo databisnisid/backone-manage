@@ -547,6 +547,8 @@ export interface ControllerMemberOption {
   member_id: string;
   authorized: boolean;
   ipaddress: string;
+  /** V136: controller's `activeBridge`, so the Add modal can seed it. */
+  is_bridge: boolean;
 }
 
 // -- MQTT telemetry list (SPEC §I, V59/V60) --

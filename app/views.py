@@ -3018,6 +3018,9 @@ def network_controller_members(request, network_id):
                 "member_id": member_id,
                 "authorized": bool(info.get("authorized", False)),
                 "ipaddress": ",".join(str(ip) for ip in info.get("ipAssignments") or []),
+                # V136: the seed must cover every field adoption writes, or an
+                # operator cannot see the bridge value that will be applied.
+                "is_bridge": bool(info.get("activeBridge", False)),
             }
         )
     return JsonResponse(data, safe=False)

@@ -144,10 +144,19 @@
             <UFormField label="Name" name="name">
               <UInput v-model="form.name" placeholder="Defaults to NET-<network> MEMBER-<id>" />
             </UFormField>
-            <div v-if="selectedOption" class="mt-2 text-xs text-(--ui-text-dimmed)">
-              Controller says:
-              {{ selectedOption.authorized ? "authorized" : "pending authorization" }}
-              <template v-if="selectedOption.ipaddress"> · {{ selectedOption.ipaddress }}</template>
+            <UFormField label="IP Address" name="ipaddress">
+              <UInput v-model="form.ipaddress" placeholder="Comma-separated; must be inside the network CIDR" />
+            </UFormField>
+            <UFormField label="Address" name="address">
+              <UInput v-model="form.address" placeholder="Resolved to a map point on save" @blur="resolveAddress" @keydown.enter="addressEnter" />
+            </UFormField>
+            <div class="mt-2 overflow-hidden rounded-lg border border-default">
+              <MapPanel :lat="preview.lat" :lng="preview.lng" height="h-44" :zoom="15" single />
+            </div>
+            <p v-if="geocodeHint" class="mt-1 text-xs text-red-600">{{ geocodeHint }}</p>
+            <div class="mt-3 flex gap-6">
+              <UCheckbox v-model="form.is_authorized" label="Authorized" />
+              <UCheckbox v-model="form.is_bridge" label="Bridge" />
             </div>
             <div v-if="error" class="mt-2 p-2 rounded bg-red-50 text-red-700 text-sm dark:bg-red-900/20 dark:text-red-400">{{ error }}</div>
             <div class="flex justify-end gap-2 pt-4">
@@ -165,6 +174,7 @@
 
 <script setup lang="ts">
 import type { Member, Network, ControllerMemberOption } from "~/types/api";
+import type { MemberCreateBody } from "~/utils/api";
 
 const members = ref<Member[]>([]);
 const search = ref("");
@@ -195,7 +205,15 @@ const modalOpen = ref(false);
 const saving = ref(false);
 const loadingOptions = ref(false);
 const error = ref("");
-const form = reactive({ network_id: "", member_id: "", name: "" });
+const form = reactive({
+  network_id: "",
+  member_id: "",
+  name: "",
+  ipaddress: "",
+  address: "",
+  is_authorized: true,
+  is_bridge: false,
+});
 const networks = ref<Network[]>([]);
 const options = ref<ControllerMemberOption[]>([]);
 
@@ -208,14 +226,62 @@ const memberItems = computed(() =>
     value: o.member_id,
   })),
 );
-const selectedOption = computed(() =>
-  options.value.find((o) => o.member_id === form.member_id),
+
+/** V136: the seed is what adoption will write - controller truth, overridable. */
+function applyOption(o?: ControllerMemberOption) {
+  form.ipaddress = o?.ipaddress || "";
+  form.is_authorized = o ? o.authorized : true;
+  form.is_bridge = o ? o.is_bridge : false;
+}
+
+// Keyed on the id, not the option object: a list refresh replaces the objects
+// while keeping the selection, and that must not overwrite typed values.
+watch(
+  () => form.member_id,
+  (id) => applyOption(options.value.find((o) => o.member_id === id)),
 );
+
+const preview = ref<{ lat: number | null; lng: number | null }>({ lat: null, lng: null });
+const geocodeHint = ref("");
+/** Blur previews only (V137): the server still resolves `address` on submit.
+ *  Token drops out-of-order answers when the user blurs again mid-flight. */
+let geocodeToken = 0;
+async function resolveAddress() {
+  const address = form.address.trim();
+  const token = ++geocodeToken;
+  geocodeHint.value = "";
+  if (!address) {
+    preview.value = { lat: null, lng: null };
+    return;
+  }
+  try {
+    const loc = await geocodeAddress(address);
+    if (token !== geocodeToken) return;
+    preview.value = { lat: loc.lat, lng: loc.lng };
+  } catch (e: any) {
+    if (token !== geocodeToken) return;
+    preview.value = { lat: null, lng: null };
+    geocodeHint.value = ruleMessage(e?.data || e) || "Address not found";
+  }
+}
+
+/** Enter previews without submitting; bail on IME composition first (V137). */
+function addressEnter(e: KeyboardEvent) {
+  if (e.isComposing || e.keyCode === 229) return;
+  e.preventDefault();
+  resolveAddress();
+}
 
 async function openAdopt() {
   error.value = "";
   form.member_id = "";
   form.name = "";
+  form.address = "";
+  form.ipaddress = "";
+  form.is_authorized = true;
+  form.is_bridge = false;
+  preview.value = { lat: null, lng: null };
+  geocodeHint.value = "";
   options.value = [];
   modalOpen.value = true;
   if (!networks.value.length) {
@@ -228,7 +294,6 @@ async function openAdopt() {
   // list frozen at the first open (§V123).
   await refreshOptions();
 }
-
 /** Fetch only; keeps the selection while the fresh list still has it (§V123). */
 async function refreshOptions() {
   if (!form.network_id) return;
@@ -259,22 +324,22 @@ async function submit() {
   saving.value = true;
   error.value = "";
   try {
-    const body: any = { network_id: form.network_id, member_id: form.member_id };
+    const body: MemberCreateBody = {
+      network_id: form.network_id,
+      member_id: form.member_id,
+      ipaddress: form.ipaddress.trim() || undefined,
+      is_authorized: form.is_authorized,
+      is_bridge: form.is_bridge,
+    };
     if (form.name) body.name = form.name;
+    const address = form.address.trim();
+    if (address) body.address = address;
     await createMember(body);
     modalOpen.value = false;
-    members.value = await api<Member[]>("/api/app/members/");
+    // §V134: the detail page is the proof the row exists as written.
+    navigateTo(`/members/${encodeURIComponent(form.member_id)}`);
   } catch (e: any) {
-    const data = e?.data || e;
-    const rule = data?.rule;
-    error.value =
-      rule === "superuser_no_member_write"
-        ? "A superuser cannot write members (platform operator, not tenant)."
-        : typeof data?.error === "string"
-          ? data.error
-          : data?.error
-            ? JSON.stringify(data.error)
-            : "Add failed";
+    error.value = ruleMessage(e?.data || e);
   } finally {
     saving.value = false;
   }
