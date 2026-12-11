@@ -17,12 +17,13 @@ from django.views.decorators.cache import never_cache
 from django.core.exceptions import ValidationError
 from django.utils import timezone
 from django.db import IntegrityError, transaction
+from django.db.models import Q
 from django.db.models.deletion import ProtectedError, RestrictedError
 from config.utils import feature_enabled
 from django.utils.text import slugify
 
 from members.models import Members, MemberPeers
-from members.views import prepare_data
+from members.views import prepare_data, is_new
 from members.utils import quantum_status
 from members.permissions import member_write_denial
 from networks.models import Networks, NetworkRoutes
@@ -283,8 +284,16 @@ def members(request):
         return _member_create(request)
     if request.method != "GET":
         return JsonResponse({"error": "method not allowed"}, status=405)
-    problems = list(problem_qs(request))
-    members = list(member_qs(request).order_by("name"))
+
+    # V147: rows and total come from one filtered queryset, so a filter can
+    # never disagree with the count it reports.
+    page, page_size = _page_number(request), _page_size(request)
+    qs = _member_list_qs(request).order_by("name")
+    total = qs.count()
+    start = (page - 1) * page_size
+    members = list(qs[start : start + page_size])
+
+    problems = list(problem_qs(request).filter(member__in=members))
     data = prepare_data(members, problems)
 
     member_ids = [m.member_id for m in members]
@@ -299,15 +308,9 @@ def members(request):
         entry["organization"] = (
             str(member.organization.uuid) if member.organization else None
         )
-        real_lat, real_lng = _parse_lat_lng(member.location)
-        if not member.location:
-            # No geo: stack them all on the default point, then spread by a
-            # stable per-member offset so the clusterer can split them (V14).
-            dlat, dlng = _jitter(member.member_id, 0.0025)
-            real_lat += dlat
-            real_lng += dlng
-        entry["lat"] = real_lat
-        entry["lng"] = real_lng
+        # Overwrites prepare_data's random fallback: a refresh must not move a
+        # marker (V14).
+        entry["lat"], entry["lng"] = _member_geo(member)
         m = mqtt_by_member_id.get(member.member_id)
         if m:
             entry["mqtt"] = _mqtt_summary(m)
@@ -319,7 +322,99 @@ def members(request):
             entry["is_online"],
             getattr(mqtt_by_member_id.get(entry["member_id"]), "serialnumber", ""),
         )
-    return JsonResponse(data, safe=False)
+    return JsonResponse(
+        {"rows": data, "total": total, "page": page, "page_size": page_size}
+    )
+
+
+@login_required
+@never_cache
+def members_map(request):
+    """V148/V153: the unpaged marker projection. Org-scoped and unpaged, so the
+    per-row DB work is removed rather than bounded: `select_related` kills the
+    network/organization/features lookups and one grouped query replaces the
+    nested problem scan behind the 44-queries-for-9-rows baseline."""
+    if request.method != "GET":
+        return JsonResponse({"error": "method not allowed"}, status=405)
+    members = list(_member_list_qs(request).order_by("name"))
+    problems = {}
+    for member_pk, problem_name in problem_qs(request).values_list(
+        "member_id", "problem__name"
+    ):
+        problems.setdefault(member_pk, []).append(problem_name)
+
+    rows = []
+    for member in members:
+        lat, lng = _member_geo(member)
+        features = member.organization.features if member.organization else None
+        is_nms = bool(features and features.is_nms)
+        rows.append(
+            {
+                "id": member.id,
+                "member_id": member.member_id,
+                "network_id": member.network.network_id,
+                "name": member.name,
+                "ipaddress": member.ipaddress,
+                "lat": lat,
+                "lng": lng,
+                "is_online": 1 if member.is_online() else 0,
+                "is_problem": 1 if is_nms and problems.get(member.id) else 0,
+                "is_new": 1 if is_new(member) else 0,
+                "quantum": quantum_status(member.configuration),
+            }
+        )
+    return JsonResponse(rows, safe=False)
+
+
+# V147/V152: paging bounds the per-row work a list request does — one Redis peer
+# read and one problem scan per member — so the bounds live with the view paying
+# them.
+MEMBER_PAGE_SIZE = 50
+MEMBER_PAGE_SIZE_MAX = 200
+
+
+def _page_size(request):
+    """V152: missing, non-numeric, zero and negative all read the default."""
+    try:
+        size = int(request.GET.get("page_size", ""))
+    except (TypeError, ValueError):
+        return MEMBER_PAGE_SIZE
+    if size < 1:
+        return MEMBER_PAGE_SIZE
+    return min(size, MEMBER_PAGE_SIZE_MAX)
+
+
+def _page_number(request):
+    """V147: 1-based; a page below 1 reads as the first one."""
+    try:
+        return max(int(request.GET.get("page", "")), 1)
+    except (TypeError, ValueError):
+        return 1
+
+
+def _member_list_qs(request):
+    """V149: the one filtered queryset rows and total both come from."""
+    qs = member_qs(request).select_related("network", "organization__features")
+    needle = (request.GET.get("q") or "").strip()
+    if needle:
+        qs = qs.filter(
+            Q(name__icontains=needle)
+            | Q(member_id__icontains=needle)
+            | Q(ipaddress__icontains=needle)
+        )
+    return qs
+
+
+def _member_geo(member):
+    """Stored point, else the default spread by a stable per-member offset so
+    no-geo rows still separate and never move across refreshes (V14)."""
+    lat, lng = _parse_lat_lng(member.location)
+    if not member.location:
+        dlat, dlng = _jitter(member.member_id, 0.0025)
+        lat += dlat
+        lng += dlng
+    return lat, lng
+
 
 @login_required
 @never_cache

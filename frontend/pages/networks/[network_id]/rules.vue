@@ -268,8 +268,10 @@ if (loggedIn) {
 if (loggedIn && canEditRules.value) {
   // 404 = no rule set for this network; not an error worth showing.
   rules.value = await fetchNetworkRules(networkId).catch(() => null);
+  // V148: the slim unpaged projection carries `network_id`, so the picker sees
+  // every member of the network instead of only the first page of the tenant.
   networkMembers.value = (
-    await api<Member[]>("/api/app/members/").catch(() => [] as Member[])
+    await api<Member[]>("/api/app/members/map/").catch(() => [] as Member[])
   ).filter((m: Member) => m.network_id === networkId);
   cheatsheet.value = await fetchRulesCheatsheet().catch(() => null);
 }

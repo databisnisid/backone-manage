@@ -254,9 +254,11 @@ function addMemberMarker(m: {
  *  is re-applied here (V22) so a refresh never silently drops it. */
 async function refreshMarkers() {
   if (!map) return;
+  // V148: the slim unpaged projection — the paged list would cap the map at
+  // page one and pay an `mqtt` summary per row it never draws.
   const members = props.members && props.members.length > 0
     ? props.members
-    : await api<Member[]>("/api/app/members/");
+    : await api<Member[]>("/api/app/members/map/");
   // V20: null check, not falsy — a coord of 0 is a real location.
   allMembers = members.filter(
     (m): m is Member & { lat: number; lng: number } => m.lat != null && m.lng != null,

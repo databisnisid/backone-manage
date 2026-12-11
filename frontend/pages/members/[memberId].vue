@@ -459,35 +459,25 @@ const now = useNow();
 const route = useRoute();
 const auth = useAuthStore();
 await requireAuth();
+
+const telemetryUrl = `/api/app/members/${encodeURIComponent(
+  route.params.memberId as string,
+)}/telemetry/`;
+
+// V154: the detail page never pages. Its tick re-reads its own telemetry row,
+// which already carries `is_online`, `quantum`, the problem flag and both
+// remote URLs — so a member that is not on page 1 still flips its badge.
+usePolledResource(async () => {
+  data.value = await api<TelemetryResponse>(telemetryUrl);
+}, () => saving.value);
+
 if (auth.loggedIn) {
   try {
-    data.value = await api<TelemetryResponse>(
-      `/api/app/members/${encodeURIComponent(route.params.memberId as string)}/telemetry/`,
-    );
+    data.value = await api<TelemetryResponse>(telemetryUrl);
   } catch {
     data.value = null;
   }
 }
-
-// V143/V144: one status surface — the poller writes the badge fields onto the
-// object the template already reads, so the badges, the title and the problem
-// list agree without a reload.
-usePolledMembers(
-  (rows) => {
-    const row = rows.find(
-      (r) => r.member_id === route.params.memberId,
-    );
-    if (row && data.value) {
-      data.value.member.is_online = row.is_online;
-      data.value.member.quantum = row.quantum;
-      data.value.member.is_problem = row.is_problem;
-      // V145: the URLs follow `is_online`, so a tick retires a dead button.
-      data.value.member.ssh_url = row.ssh_url ?? null;
-      data.value.member.web_url = row.web_url ?? null;
-    }
-  },
-  () => saving.value,
-);
 
 // Capability from the server (§C); the write views re-check regardless.
 const canChange = computed(() => auth.me?.permissions?.members_change === true);

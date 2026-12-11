@@ -6,6 +6,7 @@ urlpatterns = [
     path("", views.me, name="app_me"),
     path("me/", views.me, name="app_me"),
     path("members/", views.members, name="app_members"),
+    path("members/map/", views.members_map, name="app_members_map"),
     path("members/<str:member_id>/telemetry/", views.member_telemetry, name="app_member_telemetry"),
     path("members/<str:member_id>/", views.member_detail, name="app_member_detail"),
     path("networks/", views.networks, name="app_networks"),

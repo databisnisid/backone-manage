@@ -24,7 +24,9 @@
           placeholder="Search by name, member ID, or IP…"
           class="max-w-sm"
         />
-        <p class="text-xs text-(--ui-text-dimmed)">Showing {{ members.length }} members</p>
+        <p class="text-xs text-(--ui-text-dimmed)">
+          Showing {{ members.length }} of {{ total }} members
+        </p>
         <div class="overflow-hidden rounded-lg border border-default bg-(--ui-bg) shadow-sm">
           <table class="w-full text-sm">
             <thead>
@@ -38,7 +40,7 @@
             </thead>
             <tbody>
               <tr
-                v-for="m in filteredMembers"
+                v-for="m in members"
                 :key="m.id"
                 class="cursor-pointer border-b border-default last:border-0 hover:bg-(--ui-bg-elevated)"
                 @click="navigateToMember(m.member_id)"
@@ -109,7 +111,33 @@
               </tr>
             </tbody>
           </table>
-          <div v-if="filteredMembers.length === 0" class="p-6 text-sm text-(--ui-text-dimmed)">No members.</div>
+          <div
+            v-if="total > pageSize"
+            class="flex items-center justify-between border-t border-default px-4 py-3 text-sm"
+          >
+            <span class="text-(--ui-text-dimmed)">Page {{ page }} of {{ pageCount }}</span>
+            <div class="flex items-center gap-2">
+              <UButton
+                icon="i-lucide-chevron-left"
+                size="sm"
+                color="neutral"
+                variant="outline"
+                :disabled="page <= 1"
+                aria-label="Previous page"
+                @click="goToPage(page - 1)"
+              />
+              <UButton
+                icon="i-lucide-chevron-right"
+                size="sm"
+                color="neutral"
+                variant="outline"
+                :disabled="page >= pageCount"
+                aria-label="Next page"
+                @click="goToPage(page + 1)"
+              />
+            </div>
+          </div>
+          <div v-if="members.length === 0" class="p-6 text-sm text-(--ui-text-dimmed)">No members.</div>
         </div>
       </div>
 
@@ -173,26 +201,63 @@
 </template>
 
 <script setup lang="ts">
-import type { Member, Network, ControllerMemberOption } from "~/types/api";
+import type { Member, MemberList, Network, ControllerMemberOption } from "~/types/api";
 import type { MemberCreateBody } from "~/utils/api";
 
+const PAGE_SIZE = 50;
 const members = ref<Member[]>([]);
 const search = ref("");
+const page = ref(1);
+const total = ref(0);
+const pageSize = ref(PAGE_SIZE);
+// V151: the clamp target, so the footer and the empty state agree.
+const pageCount = computed(() => Math.max(1, Math.ceil(total.value / pageSize.value)));
 const auth = useAuthStore();
 await requireAuth();
-if (auth.loggedIn) {
-  members.value = await api<Member[]>("/api/app/members/");
+
+/** V147/V149: paging and search both run server-side, so a row on page 40 is
+ *  found by typing its name and the search never re-filters what page 1 held. */
+function listQuery(): string {
+  const params = new URLSearchParams({
+    page: String(page.value),
+    page_size: String(pageSize.value),
+  });
+  const q = search.value.trim();
+  if (q) params.set("q", q);
+  return params.toString();
 }
-const filteredMembers = computed(() => {
-  const q = search.value.trim().toLowerCase();
-  if (!q) return members.value;
-  return members.value.filter(
-    (m) =>
-      m.name.toLowerCase().includes(q) ||
-      m.member_id.toLowerCase().includes(q) ||
-      (m.ipaddress || "").toLowerCase().includes(q),
-  );
+
+async function load() {
+  const body = await api<MemberList>(`/api/app/members/?${listQuery()}`);
+  members.value = body.rows;
+  total.value = body.total;
+  pageSize.value = body.page_size;
+  const last = Math.max(1, Math.ceil(body.total / body.page_size));
+  // V151: a shrunken total lands on the last page that has rows in one step,
+  // so the view is never stranded on an empty page behind 39 Prev clicks.
+  if (page.value > last && body.total > 0) {
+    page.value = last;
+    await load();
+  }
+}
+
+function goToPage(next: number) {
+  if (next < 1 || next > pageCount.value || next === page.value) return;
+  page.value = next;
+  void load();
+}
+
+let searchTimer: ReturnType<typeof setTimeout> | null = null;
+watch(search, () => {
+  if (searchTimer) clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => {
+    searchTimer = null;
+    page.value = 1;
+    void load();
+  }, 250);
 });
+
+if (auth.loggedIn) await load();
 function navigateToMember(id: string) {
   navigateTo(`/members/${encodeURIComponent(id)}`);
 }
@@ -217,6 +282,7 @@ usePolledMembers(
     }
   },
   () => modalOpen.value,
+  () => `?${listQuery()}`,
 );
 const form = reactive({
   network_id: "",

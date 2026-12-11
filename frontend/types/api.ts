@@ -59,6 +59,14 @@ export interface MemberPermissions {
   };
 }
 
+/** V147/V150: the list envelope, same shape for every caller. */
+export interface MemberList {
+  rows: Member[];
+  total: number;
+  page: number;
+  page_size: number;
+}
+
 export interface Member {
   id: number;
   name: string;

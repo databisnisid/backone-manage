@@ -5,7 +5,9 @@ from unittest import mock
 
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import connection
 from django.test import TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
 from accounts.models import Features, Organizations
@@ -141,12 +143,12 @@ class AppApiMultiTenancyTests(TestCase):
         self.client.force_login(self.u_a)
         r = self.client.get(reverse("app_members"))
         self.assertEqual(r.status_code, 200)
-        ids_a = {m["member_id"] for m in r.json()}
+        ids_a = {m["member_id"] for m in r.json()["rows"]}
         self.assertEqual(ids_a, {"node-a1", "node-a2"})
 
         self.client.force_login(self.u_b)
         r = self.client.get(reverse("app_members"))
-        ids_b = {m["member_id"] for m in r.json()}
+        ids_b = {m["member_id"] for m in r.json()["rows"]}
         self.assertEqual(ids_b, {"node-b1"})
 
         # Disjoint
@@ -160,11 +162,11 @@ class AppApiMultiTenancyTests(TestCase):
 
         self.client.force_login(self.u_a)
         r = self.client.get(reverse("app_members"))
-        ids_a = {m["member_id"] for m in r.json()}
+        ids_a = {m["member_id"] for m in r.json()["rows"]}
 
         self.client.force_login(self.admin)
         r = self.client.get(reverse("app_members"))
-        ids_super = {m["member_id"] for m in r.json()}
+        ids_super = {m["member_id"] for m in r.json()["rows"]}
         self.assertEqual(ids_super, {"node-a1", "node-b1"})
         self.assertTrue(ids_a.issubset(ids_super))
 
@@ -174,7 +176,7 @@ class AppApiMultiTenancyTests(TestCase):
 
         self.client.force_login(self.u_no)
         r = self.client.get(reverse("app_members"))
-        self.assertEqual(r.json(), [])
+        self.assertEqual(r.json()["rows"], [])
 
     def test_telemetry_404_for_other_org(self):
         net_a = self.make_net("A", self.org_a, self.u_a, 2)
@@ -1449,7 +1451,7 @@ class RemoteAccessTests(TestCase):
 
     def _rows(self, user):
         self.client.force_login(user)
-        return self.client.get(reverse("app_members")).json()
+        return self.client.get(reverse("app_members")).json()["rows"]
 
     def _join_group(self):
         from django.contrib.auth.models import Group
@@ -2742,7 +2744,7 @@ class QuantumPayloadTests(_Seeded):
         with mock.patch.object(Members, "is_online", autospec=True, return_value=True):
             r = self.client.get(reverse("app_members"))
         self.assertEqual(r.status_code, 200)
-        rows = {m["member_id"]: m for m in r.json()}
+        rows = {m["member_id"]: m for m in r.json()["rows"]}
         self.assertEqual(rows["qn-a"]["quantum"], {"ready": True, "version": "2.0.4"})
         self.assertEqual(rows["qn-b"]["quantum"], {"ready": False, "version": "1.14.1"})
         # V105: the old keys the legacy /api/members/* consumer reads are intact.
@@ -2781,7 +2783,7 @@ class QuantumPayloadTests(_Seeded):
         with mock.patch.object(Members, "is_online", autospec=True, return_value=True):
             r = self.client.get(reverse("app_members"))
         self.assertEqual(r.status_code, 200)
-        rows = {m["member_id"]: m for m in r.json()}
+        rows = {m["member_id"]: m for m in r.json()["rows"]}
         self.assertIsNone(rows["qn-d"]["quantum"])
 
 
@@ -2981,3 +2983,153 @@ class FeatureGateTests(TestCase):
 
                 self.assertIsInstance(self._admin_qs(module, admin_cls, self.u_on), QuerySet)
 
+
+
+class MemberListPagingTests(TestCase):
+    """V147/V149/V152/V153: the member list is paged server-side and the marker
+    endpoint is a separate, constant-query projection."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.features = Features.objects.create(
+            name="Pager", number_of_member=500, is_nms=True
+        )
+        with mock.patch(
+            "controllers.backend.Zerotier.status", return_value=FAKE_STATUS
+        ):
+            cls.controller = Controllers(
+                name="pctl", uri="http://controller:9993", token="tok"
+            )
+            cls.controller.save()
+        cls.org = Organizations(name="Paged Org", features=cls.features)
+        cls.org.save()
+        cls.admin = User.objects.create_superuser("pager", "pg@t.co", "x")
+        cls.user = User.objects.create_user(
+            "pager_u", "pgu@t.co", "x", organization=cls.org
+        )
+        with mock.patch.object(Controllers, "save", autospec=True), mock.patch(
+            "networks.models.Zerotier"
+        ) as zt_cls:
+            zt_cls.return_value.list_networks.return_value = []
+            zt_cls.return_value.add_network.return_value = dict(
+                FAKE_NETWORK, nwid="nwid_paged"
+            )
+            zt_cls.return_value.get_network_info.return_value = FAKE_NETWORK
+            zt_cls.return_value.set_network.return_value = FAKE_NETWORK
+            cls.net = Networks(
+                name="Paged Net",
+                controller=cls.controller,
+                organization=cls.org,
+                user=cls.user,
+                network_id="nwid_paged",
+            )
+            cls.net.save()
+        rows = [
+            Members(
+                name=f"Node {i:03d}",
+                member_id=f"pnode{i:03d}",
+                network=cls.net,
+                ipaddress=f"10.1.0.{i % 250}",
+            )
+            for i in range(120)
+        ]
+        Members.objects.bulk_create(rows)
+        Members.objects.filter(network=cls.net).update(organization=cls.org)
+
+    def _rows(self, **params):
+        self.client.force_login(self.user)
+        return self.client.get(reverse("app_members"), params)
+
+    def test_first_page_is_fifty_and_totals_all(self):
+        body = self._rows().json()
+        self.assertEqual(body["total"], 120)
+        self.assertEqual(body["page"], 1)
+        self.assertEqual(body["page_size"], 50)
+        self.assertEqual(len(body["rows"]), 50)
+
+    def test_page_size_clips_to_max(self):
+        body = self._rows(page_size=999).json()
+        self.assertEqual(body["page_size"], 200)
+        self.assertEqual(len(body["rows"]), 120)
+
+    def test_page_size_zero_reads_default(self):
+        body = self._rows(page_size=0).json()
+        self.assertEqual(body["page_size"], 50)
+        self.assertEqual(len(body["rows"]), 50)
+
+    def test_page_past_end_is_empty_not_an_error(self):
+        res = self._rows(page=99)
+        self.assertEqual(res.status_code, 200)
+        body = res.json()
+        self.assertEqual(body["rows"], [])
+        self.assertEqual(body["total"], 120)
+
+    def test_page_zero_reads_first(self):
+        self.assertEqual(self._rows(page=0).json()["page"], 1)
+
+    def test_search_filters_and_recounts(self):
+        target = Members.objects.filter(network=self.net).order_by("name").last()
+        needle = target.name
+        body = self._rows(q=needle).json()
+        self.assertEqual(body["total"], 1)
+        self.assertEqual([r["member_id"] for r in body["rows"]], [target.member_id])
+
+    def test_search_matches_member_id_and_ipaddress(self):
+        self.assertEqual(self._rows(q="pnode042").json()["total"], 1)
+        self.assertEqual(self._rows(q="10.1.0.42").json()["total"], 1)
+
+    def test_map_is_unpaged_with_slim_keys(self):
+        self.client.force_login(self.user)
+        res = self.client.get(reverse("app_members_map"))
+        self.assertEqual(res.status_code, 200)
+        rows = res.json()
+        self.assertEqual(len(rows), 120)
+        self.assertEqual(
+            set(rows[0]),
+            {
+                "id",
+                "member_id",
+                "network_id",
+                "name",
+                "ipaddress",
+                "lat",
+                "lng",
+                "is_online",
+                "is_problem",
+                "is_new",
+                "quantum",
+            },
+        )
+        self.assertNotIn("mqtt", rows[0])
+
+    def test_map_query_count_does_not_grow_with_rows(self):
+        """V153: the 44-queries-for-9-rows baseline must be flat."""
+        self.client.force_login(self.user)
+        with CaptureQueriesContext(connection) as small:
+            self.client.get(reverse("app_members_map"))
+        Members.objects.filter(network=self.net).delete()
+        Members.objects.bulk_create(
+            [
+                Members(
+                    name=f"Node {i:03d}",
+                    member_id=f"qnode{i:03d}",
+                    network=self.net,
+                )
+                for i in range(300)
+            ]
+        )
+        Members.objects.filter(network=self.net).update(organization=self.org)
+        with CaptureQueriesContext(connection) as large:
+            self.client.get(reverse("app_members_map"))
+        self.assertLessEqual(len(large), len(small))
+
+    def test_map_scope_excludes_other_org(self):
+        other = Organizations(name="Other Org", features=self.features)
+        other.save()
+        Members.objects.bulk_create(
+            [Members(name="Foreign", member_id="pnode-foreign", network=self.net)]
+        )
+        Members.objects.filter(member_id="pnode-foreign").update(organization=other)
+        self.client.force_login(self.user)
+        ids = {r["member_id"] for r in self.client.get(reverse("app_members_map")).json()}
+        self.assertNotIn("pnode-foreign", ids)
