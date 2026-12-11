@@ -205,6 +205,19 @@ const modalOpen = ref(false);
 const saving = ref(false);
 const loadingOptions = ref(false);
 const error = ref("");
+
+// V138/V142: a tick merges the server-derived fields onto rows already on
+// screen — never a wholesale replace, so an open modal and the row order hold.
+usePolledMembers(
+  (rows) => {
+    const byId = new Map(rows.map((r) => [r.member_id, r]));
+    for (const m of members.value) {
+      const fresh = byId.get(m.member_id);
+      if (fresh) mergeMemberRow(m, fresh);
+    }
+  },
+  () => modalOpen.value,
+);
 const form = reactive({
   network_id: "",
   member_id: "",

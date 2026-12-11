@@ -438,6 +438,18 @@ if (auth.loggedIn) {
   }
 }
 
+// V143: one `is_online` — the poller writes onto the object the template
+// already reads, so the banner, the Status row and the title agree.
+usePolledMembers(
+  (rows) => {
+    const row = rows.find(
+      (r) => r.member_id === route.params.memberId,
+    );
+    if (row && data.value) data.value.member.is_online = row.is_online;
+  },
+  () => saving.value,
+);
+
 // Capability from the server (§C); the write views re-check regardless.
 const canChange = computed(() => auth.me?.permissions?.members_change === true);
 const canDelete = computed(() => auth.me?.permissions?.members_delete === true);

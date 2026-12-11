@@ -42,6 +42,7 @@ export default defineNuxtConfig({
       mapCenter: "",
       mapZoom: "",
       mapRefreshInterval: "300",
+      membersRefreshInterval: "60",
     },
   },
   nitro: {
