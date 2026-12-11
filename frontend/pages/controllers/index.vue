@@ -31,9 +31,10 @@
                 <th class="px-4 py-3 font-medium">Name</th>
                 <th class="px-4 py-3 font-medium">Description</th>
                 <th class="px-4 py-3 font-medium">URI</th>
-                <th class="px-4 py-3 font-medium">Token</th>
+                <th class="px-3 py-3 font-medium">Node ID</th>
+                <th class="px-3 py-3 font-medium">Version</th>
                 <th class="px-4 py-3 font-medium">Status</th>
-                <th class="px-4 py-3 font-medium">Actions</th>
+                <th class="w-px whitespace-nowrap px-4 py-3 font-medium">Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -44,8 +45,9 @@
               >
                 <td class="px-4 py-3 font-medium">{{ c.name }}</td>
                 <td class="px-4 py-3 text-(--ui-text-dimmed)">{{ c.description || "—" }}</td>
-                <td class="px-4 py-3 font-mono text-xs">{{ c.uri }}</td>
-                <td class="px-4 py-3 font-mono text-xs text-(--ui-text-dimmed)">{{ c.token }}</td>
+                <td class="max-w-56 truncate px-4 py-3 font-mono text-xs" :title="c.uri">{{ c.uri }}</td>
+                <td class="px-3 py-3 font-mono text-xs">{{ c.node_id || "—" }}</td>
+                <td class="px-3 py-3 font-mono text-xs">{{ c.version || "—" }}</td>
                 <td class="px-4 py-3">
                   <UBadge
                     :color="c.is_online ? 'success' : 'neutral'"
@@ -58,9 +60,10 @@
                     {{ c.is_online ? "online" : "offline" }}
                   </UBadge>
                 </td>
-                <td class="px-4 py-3 flex gap-1">
+                <td class="w-px whitespace-nowrap px-4 py-3"><div class="flex gap-1">
                   <UButton icon="i-lucide-pencil" variant="ghost" size="xs" @click="openEdit(c)" />
                   <UButton icon="i-lucide-trash-2" variant="ghost" color="error" size="xs" @click="remove(c)" />
+                  </div>
                 </td>
               </tr>
             </tbody>
@@ -119,7 +122,9 @@ const filtered = computed(() => {
     (c) =>
       c.name.toLowerCase().includes(q) ||
       c.description?.toLowerCase().includes(q) ||
-      c.uri.toLowerCase().includes(q),
+      c.uri.toLowerCase().includes(q) ||
+      c.node_id.toLowerCase().includes(q) ||
+      c.version.toLowerCase().includes(q),
   );
 });
 

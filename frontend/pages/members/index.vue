@@ -34,6 +34,7 @@
                 <th class="px-4 py-3 font-medium">Name</th>
                 <th class="px-4 py-3 font-medium">Member ID</th>
                 <th class="px-4 py-3 font-medium">IP</th>
+                <th class="px-4 py-3 font-medium">Network</th>
                 <th class="px-4 py-3 font-medium">Status</th>
                 <th class="w-px whitespace-nowrap px-4 py-3 text-center font-medium">Actions</th>
               </tr>
@@ -48,6 +49,7 @@
                 <td class="px-4 py-3 font-medium">{{ m.name }}</td>
                 <td class="px-4 py-3 font-mono text-xs text-(--ui-text-dimmed)">{{ m.member_id }}</td>
                 <td class="px-4 py-3 font-mono text-xs text-(--ui-text-dimmed)">{{ m.ipaddress || "—" }}</td>
+                <td class="max-w-xs truncate px-4 py-3" :title="m.network_name || ''">{{ m.network_name || "—" }}</td>
                 <td class="px-4 py-3">
                   <div class="flex flex-wrap items-center gap-1">
                     <UBadge

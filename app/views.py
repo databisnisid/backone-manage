@@ -27,7 +27,7 @@ from members.views import prepare_data, is_new
 from members.utils import quantum_status
 from members.permissions import member_write_denial
 from networks.models import Networks, NetworkRoutes
-from controllers.models import Controllers
+from controllers.models import Controllers, to_dictionary
 from controllers.backend import Zerotier
 from connectors.redis_ipinfo import get_ip_loc
 import subprocess
@@ -304,7 +304,10 @@ def members(request):
 
     for entry in data:
         member = member_by_id[entry["id"]]
+        # V155: the name beside the id, read through the select_related the
+        # page already pays for.
         entry["network_id"] = member.network.network_id
+        entry["network_name"] = member.network.name
         entry["organization"] = (
             str(member.organization.uuid) if member.organization else None
         )
@@ -1917,6 +1920,7 @@ def headscale_preauthkeys_detail(request, key_id):
 
 def _controller_json(c, mask_token=True):
     """Serialize controller. mask_token=True for list, False for detail GET."""
+    config = to_dictionary(c.configuration)
     return {
         "id": c.id,
         "name": c.name,
@@ -1924,6 +1928,10 @@ def _controller_json(c, mask_token=True):
         "uri": c.uri,
         "token": "****" if mask_token else c.token,
         "is_online": c.is_online,
+        # V156: stored facts, always strings. The model's node_id()/version()
+        # are methods (not serializable) and a raw get() leaks None or a number.
+        "node_id": str(config.get("address") or ""),
+        "version": str(config.get("version") or ""),
     }
 
 

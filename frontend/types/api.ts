@@ -85,6 +85,8 @@ export interface Member {
   ssh_url?: string | null;
   web_url?: string | null;
   network_id: string;
+  // V155: the network's name, beside its id.
+  network_name: string;
   organization: string | null;
   mqtt?: MqttSummary | null;
 }
@@ -288,6 +290,8 @@ export interface Controller {
   uri: string;
   token: string;
   is_online: boolean;
+  node_id: string;
+  version: string;
 }
 
 export interface Feature {

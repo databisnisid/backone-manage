@@ -3047,6 +3047,12 @@ class MemberListPagingTests(TestCase):
         self.assertEqual(body["page_size"], 50)
         self.assertEqual(len(body["rows"]), 50)
 
+    def test_row_carries_its_own_network_name(self):
+        """V155: name beside id, from that row's own FK."""
+        body = self._rows().json()
+        self.assertEqual(body["rows"][0]["network_name"], "Paged Net")
+        self.assertEqual({r["network_name"] for r in body["rows"]}, {"Paged Net"})
+
     def test_page_size_clips_to_max(self):
         body = self._rows(page_size=999).json()
         self.assertEqual(body["page_size"], 200)
@@ -3133,3 +3139,36 @@ class MemberListPagingTests(TestCase):
         self.client.force_login(self.user)
         ids = {r["member_id"] for r in self.client.get(reverse("app_members_map")).json()}
         self.assertNotIn("pnode-foreign", ids)
+
+
+class ControllerStoredStateTests(_Seeded):
+    """V156: node_id/version are stored strings, never a live probe."""
+
+    def _row(self, configuration):
+        Controllers.objects.filter(pk=self.controller.pk).update(
+            configuration=configuration
+        )
+        self.client.force_login(self.admin)
+        with mock.patch("controllers.backend.Zerotier.status") as zt_status:
+            rows = self.client.get(reverse("app_controllers")).json()
+            zt_status.assert_not_called()
+        return next(r for r in rows if r["id"] == self.controller.pk)
+
+    def test_row_carries_blob_address_and_version(self):
+        row = self._row("{'address': 'abc123def4', 'version': '2.0.4'}")
+        self.assertEqual(row["node_id"], "abc123def4")
+        self.assertEqual(row["version"], "2.0.4")
+
+    def test_absent_and_null_answer_empty_string(self):
+        for configuration, broken in (
+            ("{}", ("node_id", "version")),
+            ("{'address': None}", ("node_id",)),
+        ):
+            row = self._row(configuration)
+            for key in broken:
+                self.assertEqual(row[key], "", f"{configuration} -> {key}")
+
+    def test_non_string_value_is_stringified(self):
+        # V156: the SPA calls .toLowerCase() on both, so a number must not leak.
+        row = self._row("{'version': 2}")
+        self.assertEqual(row["version"], "2")
