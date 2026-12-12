@@ -21,7 +21,7 @@
         <UInput
           v-model="search"
           icon="i-lucide-search"
-          placeholder="Search by name or network ID…"
+          :placeholder="auth.isSuperuser ? 'Search by name, controller or network ID…' : 'Search by name or network ID…'"
           class="max-w-sm"
         />
         <p class="text-xs text-(--ui-text-dimmed)">Showing {{ networks.length }} networks</p>
@@ -30,8 +30,8 @@
             <thead>
               <tr class="border-b border-default bg-(--ui-bg-elevated) text-left text-(--ui-text-dimmed)">
                 <th class="px-4 py-3 font-medium">Name</th>
-                <th class="px-4 py-3 font-medium">Description</th>
                 <th class="px-4 py-3 font-medium">CIDR</th>
+                <th v-if="auth.isSuperuser" class="px-4 py-3 font-medium">Controller</th>
                 <th class="px-4 py-3 font-medium">Members</th>
                 <th class="px-4 py-3 font-medium">Routes</th>
                 <th class="px-4 py-3 font-medium">Actions</th>
@@ -44,8 +44,12 @@
                 class="border-b border-default last:border-0 hover:bg-(--ui-bg-elevated)"
               >
                 <td class="px-4 py-3 font-medium">{{ n.name }}</td>
-                <td class="px-4 py-3 text-(--ui-text-dimmed)">{{ n.description || "—" }}</td>
                 <td class="px-4 py-3 font-mono text-xs text-(--ui-text-dimmed)">{{ n.ip_allocation || "—" }}</td>
+                <td
+                  v-if="auth.isSuperuser"
+                  class="px-4 py-3 text-(--ui-text-dimmed)"
+                  :title="n.controller_uri"
+                >{{ n.controller || "—" }}</td>
                 <td class="px-4 py-3">{{ n.member_count }}</td>
                 <td class="px-4 py-3">{{ n.route_count }}</td>
                 <td class="px-4 py-3 flex gap-1">
@@ -163,6 +167,7 @@ const filteredNetworks = computed(() => {
   return networks.value.filter(
     (n) =>
       n.name.toLowerCase().includes(q) ||
+      (n.controller ?? "").toLowerCase().includes(q) ||
       n.network_id.toLowerCase().includes(q),
   );
 });

@@ -547,18 +547,25 @@ def member_telemetry(request, member_id):
 @login_required
 @never_cache
 def networks(request):
+    # V157: the controller's name and URI are infrastructure detail — superuser only.
+    is_super = request.user.is_superuser
+    qs = network_qs(request)
+    if is_super:
+        qs = qs.select_related("controller")
     data = []
-    for net in network_qs(request):
-        data.append(
-            {
-                "network_id": net.network_id,
-                "name": net.name,
-                "description": net.description,
-                "ip_allocation": net.ip_allocation(),
-                "member_count": Members.objects.filter(network=net).count(),
-                "route_count": NetworkRoutes.objects.filter(network=net).count(),
-            }
-        )
+    for net in qs:
+        row = {
+            "network_id": net.network_id,
+            "name": net.name,
+            "description": net.description,
+            "ip_allocation": net.ip_allocation(),
+            "member_count": Members.objects.filter(network=net).count(),
+            "route_count": NetworkRoutes.objects.filter(network=net).count(),
+        }
+        if is_super:
+            row["controller"] = net.controller.name
+            row["controller_uri"] = net.controller.uri
+        data.append(row)
     return JsonResponse(data, safe=False)
 
 @login_required

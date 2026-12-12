@@ -199,6 +199,26 @@ class AppApiMultiTenancyTests(TestCase):
         self.assertEqual(data["networks"], 1)
         self.assertEqual(data["members"], 0)
 
+    def test_network_list_controller_is_superuser_only(self):
+        self.make_net("A", self.org_a, self.u_a, 2)
+        self.make_net("B", self.org_b, self.u_b, 2)
+
+        # V157: a non-superuser gets no controller name or URI at all.
+        self.client.force_login(self.u_a)
+        r = self.client.get(reverse("app_networks"))
+        self.assertEqual(r.status_code, 200)
+        (row,) = r.json()
+        self.assertNotIn("controller", row)
+        self.assertNotIn("controller_uri", row)
+
+        self.client.force_login(self.admin)
+        rows = {
+            row["name"]: row
+            for row in self.client.get(reverse("app_networks")).json()
+        }
+        self.assertEqual(rows["A"]["controller"], "ctl")
+        self.assertEqual(rows["A"]["controller_uri"], "http://controller:9993")
+
     def test_me_requires_login(self):
         r = self.client.get(reverse("app_me"))
         self.assertEqual(r.status_code, 302)  # redirect to login
