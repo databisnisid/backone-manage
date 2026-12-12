@@ -6,7 +6,9 @@ const branding = useBrandingStore();
 
 // Non-blocking: the shell paints with fallbacks, then the reactive getters
 // below swap in the branded assets — no reload, no bundle write (§V99).
-branding.ensureInit();
+// V162: brand is per tenant, so it is re-read whenever the active backend changes.
+const backend = useBackendStore();
+watch(() => backend.apiBase, () => branding.ensureInit(), { immediate: true });
 
 const brandTitle = computed(() => branding.title ?? BRAND_FALLBACK);
 useHead({

@@ -1,5 +1,5 @@
 import { defineStore } from "pinia";
-import { useBackendStore } from "~/stores/backend";
+import { baseKey, useBackendStore } from "~/stores/backend";
 import { fetchBranding } from "~/utils/api";
 import type { Branding } from "~/types/api";
 
@@ -14,35 +14,47 @@ const DEFAULTS: Branding = {
   favicon_url: null,
 };
 
+function activeBase(): string {
+  return baseKey(useBackendStore().apiBase);
+}
+
 export const useBrandingStore = defineStore("branding", {
   state: () => ({
-    data: { ...DEFAULTS } as Branding,
-    _initPromise: null as Promise<void> | null,
+    /** V162: brand travels with the tenant, so it is keyed by backend base. */
+    dataByBase: {} as Record<string, Branding>,
+    _initByBase: {} as Record<string, Promise<void> | undefined>,
   }),
   getters: {
-    title: (s) => s.data.title,
-    logo: (s) => s.data.logo_url || "/images/backone-logo.svg",
-    logoDashboard: (s) => s.data.logo_dashboard_url || "/images/backone-logo.svg",
-    favicon: (s) => s.data.favicon_url || "/images/backone-logo.svg",
+    data: () => useBrandingStore().dataByBase[activeBase()] ?? DEFAULTS,
+    title: () => useBrandingStore().data.title,
+    logo: () => useBrandingStore().data.logo_url || "/images/backone-logo.svg",
+    logoDashboard: () => useBrandingStore().data.logo_dashboard_url || "/images/backone-logo.svg",
+    favicon: () => useBrandingStore().data.favicon_url || "/images/backone-logo.svg",
   },
   actions: {
     /** One unauthenticated fetch per backend; a failure keeps the fallbacks. */
     async ensureInit() {
-      if (this._initPromise) return this._initPromise;
-      this._initPromise = (async () => {
-        // Cross-origin: the payload must come from the selected backend's host.
-        await useBackendStore().ensureInit();
+      const backend = useBackendStore();
+      await backend.ensureInit();
+      const base = baseKey(backend.apiBase);
+      const cached = this._initByBase[base];
+      if (cached) return cached;
+      const run = (async () => {
         try {
-          this.data = { ...DEFAULTS, ...(await fetchBranding()) };
+          // Cross-origin: the payload must come from the selected backend's host.
+          this.dataByBase[base] = { ...DEFAULTS, ...(await fetchBranding()) };
         } catch {
-          this.data = { ...DEFAULTS };
+          this.dataByBase[base] = { ...DEFAULTS };
         }
       })();
-      return this._initPromise;
+      this._initByBase[base] = run;
+      return run;
     },
+    /** Re-read the active backend's brand after a write (settings/branding). */
     reset() {
-      this.data = { ...DEFAULTS };
-      this._initPromise = null;
+      const base = activeBase();
+      delete this.dataByBase[base];
+      delete this._initByBase[base];
     },
   },
 });

@@ -8,8 +8,8 @@
       </div>
 
       <div class="w-full max-w-md bg-(--ui-bg) text-default rounded-lg shadow p-8">
-        <!-- Backend selector -->
-        <div class="mb-4">
+        <!-- Backend selector: hidden when the deployment probes credentials (V158) -->
+        <div v-if="!backend.autoProbe" class="mb-4">
           <label class="block text-sm font-medium text-default mb-1">Server</label>
           <select
             v-model="selectedUrl"
@@ -57,7 +57,7 @@
 
           <button
             type="submit"
-            :disabled="loading || !selectedUrl"
+            :disabled="loading || (!backend.autoProbe && !selectedUrl)"
             class="w-full bg-primary text-inverted py-2 rounded text-sm font-medium hover:bg-primary/90 disabled:opacity-50"
           >
             {{ loading ? "Logging in..." : "Login" }}
@@ -73,7 +73,7 @@ definePageMeta({ layout: false });
 
 import { useBackendStore } from "~/stores/backend";
 import { useAuthStore } from "~/stores/auth";
-import { loginToBackend } from "~/utils/api";
+import { loginFailureText, loginToBackend, probeLogin } from "~/utils/api";
 import { BRAND_FALLBACK } from "~/stores/branding";
 
 const backend = useBackendStore();
@@ -195,10 +195,12 @@ onMounted(() => {
     });
 });
 
-// Initialize backend store on mount
+// Initialize backend store on mount; re-read the active session so probe skips the tenant
+// already open and can reach the second one (V161/V162).
 onMounted(async () => {
-  await backend.init();
+  await backend.ensureInit();
   if (backend.selected) selectedUrl.value = backend.selected.url;
+  await auth.fetchMe();
 });
 
 // Update backend selection when dropdown changes
@@ -207,18 +209,20 @@ watch(selectedUrl, (url) => {
 });
 
 async function handleLogin() {
-  if (!selectedUrl.value) return;
+  if (!backend.autoProbe && !selectedUrl.value) return;
   loading.value = true;
   error.value = "";
   try {
-    const result = await loginToBackend(username.value, password.value, rememberMe.value);
+    const result = backend.autoProbe
+      ? await probeLogin(username.value, password.value, rememberMe.value)
+      : await loginToBackend(username.value, password.value, rememberMe.value);
     if (result.ok) {
       await auth.fetchMe();
       const params = new URLSearchParams(window.location.search);
       const next = params.get("next") || "/";
       window.location.href = next;
     } else {
-      error.value = "Invalid username or password";
+      error.value = loginFailureText(result.reason);
     }
   } catch (e: any) {
     error.value = e.message || "Login failed";

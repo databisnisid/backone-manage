@@ -21,27 +21,25 @@ export function apiErrorText(e: unknown): string {
   return "Save failed";
 }
 
-import { useBackendStore } from "~/stores/backend";
+import { baseKey, useBackendStore } from "~/stores/backend";
 import type { Controller, WebFilter, WebFilterOrg, WebFilterMember, ZabbixConfig, MonitorRule, MonitorItem, MonitorHistoryRow, HSUser, HSNode, HSPreauthkey, LicenseItem, OrgWithDevices, GroupOrg, SiteItem, Branding } from "~/types/api";
 import type { Route, NetworkDetail, NetworkRules, AccessLogs, MemberWritable, ControllerMemberOption, MqttTelemetryRow, RuleMode, RuleValidation, RuleCheatsheet, TemplateConfig } from "~/types/api";
-// csrftoken cookie lives on the backend domain — invisible to this cross-origin
-// CSRF token: read from X-CSRFToken header on any backend response.
-// The backend middleware sets this header on every response, so the SPA
-// doesn't need to fetch a separate endpoint cross-origin.
-let csrfToken = "";
+// CSRF tokens, one per backend base: up to two live tenants share this module (V162).
+const csrfTokens = new Map<string, string>();
 
-/** Capture CSRF token from a response's X-CSRFToken header. */
-function captureCsrfToken(res: Response) {
+/** Capture the token `config/middlewares.py` puts on every response. */
+function captureCsrfToken(res: Response, base: string) {
   const h = res.headers.get("x-csrftoken");
-  if (h) csrfToken = h;
+  if (h) csrfTokens.set(base, h);
 }
 
-/** Ensure we have a CSRF token. If not, make a lightweight GET to grab one. */
-async function ensureCsrfToken(base: string): Promise<string> {
-  if (csrfToken) return csrfToken;
+/** The token for `base`, fetched once from `/api/app/me/` (any response carries it). */
+export async function csrfFor(base: string): Promise<string> {
+  const cached = csrfTokens.get(base);
+  if (cached) return cached;
   const res = await fetch(`${base}/api/app/me/`, { credentials: "include" });
-  captureCsrfToken(res);
-  return csrfToken;
+  captureCsrfToken(res, base);
+  return csrfTokens.get(base) ?? "";
 }
 
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -55,11 +53,11 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
     headers.set("Content-Type", "application/json");
   }
   if (init.method && init.method !== "GET" && init.method !== "HEAD") {
-    const token = csrfToken ?? (await ensureCsrfToken(base));
+    const token = await csrfFor(base);
     if (token) headers.set("X-CSRFToken", token);
   }
   const res = await fetch(`${base}${path}`, { credentials: "include", ...init, headers });
-  captureCsrfToken(res);
+  captureCsrfToken(res, base);
   if (res.status === 401) {
     // session expired — redirect to our login page
     const next = encodeURIComponent(window.location.pathname + window.location.search);
@@ -73,48 +71,199 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   }
   return res.json() as Promise<T>;
 }
-/** Login: GET login form, extract CSRF token from HTML, then POST credentials. */
+export type LoginFailure =
+  | "rejected"
+  | "origin"
+  | "lockout"
+  | "manual"
+  | "unreachable"
+  | "cap";
+
+export type LoginResult =
+  | { ok: true; base: string }
+  | { ok: false; reason: LoginFailure };
+
+/** V167: each measured outcome gets its own sentence, never another class's. */
+export function loginFailureText(reason: LoginFailure): string {
+  switch (reason) {
+    case "origin":
+      return "This server rejects requests from this SPA's origin — add the origin to its ADDITIONAL_DOMAINS.";
+    case "lockout":
+      return "Account locked by the server after too many attempts (Axes, 2 hours). Try again later.";
+    case "manual":
+      return "That server needs 2FA or email login — open it from the Server list.";
+    case "unreachable":
+      return "Server unreachable — check it is online and allows this origin.";
+    case "cap":
+      return "Maximum 2 servers at once — log out of one first.";
+    default:
+      return "Invalid username or password";
+  }
+}
+
+/** V160: session presence is read from the body, never the status — an anonymous
+ *  `/me/` is a 302 that `fetch` follows into a 200 `text/html` login page. */
+async function sessionIsLive(base: string, username: string): Promise<boolean> {
+  const res = await fetch(`${base}/api/app/me/`, { credentials: "include" });
+  captureCsrfToken(res, base);
+  const ct = res.headers.get("content-type") ?? "";
+  if (!res.ok || !ct.includes("application/json")) return false;
+  try {
+    const body = await res.json();
+    // V160: a session the browser already held on this host must not answer for user A.
+    return body?.user?.username === username;
+  } catch {
+    return false;
+  }
+}
+
+/** V162: a remembered session is only a slot while the backend still answers as that user. */
+async function sessionRestored(base: string): Promise<boolean> {
+  const res = await fetch(`${base}/api/app/me/`, { credentials: "include" });
+  captureCsrfToken(res, base);
+  const ct = res.headers.get("content-type") ?? "";
+  if (!res.ok || !ct.includes("application/json")) return false;
+  try {
+    const body = await res.json();
+    return !!body?.user?.username;
+  } catch {
+    return false;
+  }
+}
+
+/** One credential attempt against one backend, classified by measurement (V165-V167). */
+async function attemptLogin(
+  base: string,
+  username: string,
+  password: string,
+  remember: boolean,
+): Promise<{ ok: true } | { ok: false; reason: LoginFailure }> {
+  // V165: a backend whose login page resolves to /two/ or /custom/ cannot be probed:
+  // its plain POST authenticates the first factor and mints a sessionid regardless.
+  let entry: Response;
+  try {
+    entry = await fetch(`${base}/login/`, { credentials: "include" });
+  } catch {
+    return { ok: false, reason: "unreachable" };
+  }
+  let path = "/login/";
+  try {
+    path = new URL(entry.url || `${base}/login/`).pathname;
+  } catch {
+    /* keep the default */
+  }
+  if (/\/(two|custom)\//.test(path)) return { ok: false, reason: "manual" };
+
+  const token = await csrfFor(base);
+  if (!token) return { ok: false, reason: "unreachable" };
+
+  const body = new URLSearchParams({ csrfmiddlewaretoken: token, username, password });
+  if (remember) body.append("remember", "on");
+
+  let res: Response;
+  try {
+    res = await fetch(`${base}/login/`, {
+      method: "POST",
+      credentials: "include",
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        "X-CSRFToken": token,
+      },
+      body: body.toString(),
+    });
+  } catch {
+    return { ok: false, reason: "unreachable" };
+  }
+  captureCsrfToken(res, base);
+  // V167: a lockout is terminal and is not a password verdict; a 403 is CSRF/origin.
+  if (res.status === 429) return { ok: false, reason: "lockout" };
+  if (res.status === 403) return { ok: false, reason: "origin" };
+  return (await sessionIsLive(base, username)) ? { ok: true } : { ok: false, reason: "rejected" };
+}
+
+/** Dropdown login: one backend, the selected one. */
 export async function loginToBackend(
   username: string,
   password: string,
   remember = false,
-): Promise<{ ok: boolean }> {
+): Promise<LoginResult> {
   const backend = useBackendStore();
   if (!backend.selected) throw new Error("No backend selected");
   const base = backend.apiBase.replace(/\/$/, "");
+  // V161: the cap is checked before any credential leaves the browser.
+  if (!backend.canAddSession(base)) return { ok: false, reason: "cap" };
+  const r = await attemptLogin(base, username, password, remember);
+  if (r.ok) backend.addSession(base);
+  return r.ok ? { ok: true, base } : r;
+}
 
-  // Step 1: Ensure we have a CSRF token for the login POST
-  // First make a GET to get the token via X-CSRFToken header
-  const csrfRes = await fetch(`${base}/api/app/me/`, { credentials: "include" });
-  captureCsrfToken(csrfRes);
-  const csrfTokenVal = csrfToken;
-  if (!csrfTokenVal) {
-    if (csrfRes.ok) return { ok: true }; // already authenticated
-    throw new Error("CSRF token not found — reload and retry");
+/** V158/V159: serial over `config.json`, first winner wins, lockout ends the probe. */
+export async function probeLogin(
+  username: string,
+  password: string,
+  remember = false,
+): Promise<LoginResult> {
+  const backend = useBackendStore();
+  await backend.ensureInit();
+  const seen = new Set<LoginFailure>();
+  // A reloaded cookie is not proof: drop remembered sessions this backend no longer honours.
+  const held = backend.sessions.slice();
+  for (const base of held) {
+    if (!(await sessionRestored(base))) backend.removeSession(base);
+  }
+  // V161: nothing to probe — every candidate already holds one of the two sessions.
+  if (backend.servers.every((s) => backend.sessions.includes(baseKey(s.url)))) {
+    return { ok: false, reason: "cap" };
   }
 
-  // Step 3: POST credentials to /login/ (form-urlencoded, CSRF via header)
-  const formData = new URLSearchParams();
-  formData.append("csrfmiddlewaretoken", csrfTokenVal);
-  formData.append("username", username);
-  formData.append("password", password);
-  if (remember) formData.append("remember", "on");
-  const loginRes = await fetch(`${base}/login/`, {
-    method: "POST",
-    credentials: "include",
-    headers: {
-      "Content-Type": "application/x-www-form-urlencoded",
-      "X-CSRFToken": csrfTokenVal,
-    },
-    body: formData.toString(),
-  });
-  if (loginRes.status === 403) return { ok: false };
-  // Step 4: verify auth by calling a protected endpoint (sessionid is HttpOnly)
-  const meRes = await fetch(`${base}/api/app/me/`, { credentials: "include" });
-  if (!meRes.ok) return { ok: false };
+  for (const server of backend.servers) {
+    const base = baseKey(server.url);
+    if (backend.sessions.includes(base)) continue;
+    if (!backend.canAddSession(base)) {
+      seen.add("cap");
+      break;
+    }
+    const r = await attemptLogin(base, username, password, remember);
+    if (r.ok) {
+      backend.select(base);
+      backend.addSession(base);
+      return { ok: true, base };
+    }
+    seen.add(r.reason);
+    if (r.reason === "lockout") break;
+  }
 
-  return { ok: true };
+  // V164: name the cause that is not a credential verdict before the generic one.
+  const reason: LoginFailure = seen.has("lockout")
+    ? "lockout"
+    : seen.has("manual")
+      ? "manual"
+      : seen.has("origin")
+        ? "origin"
+        : seen.has("cap")
+          ? "cap"
+          : seen.has("unreachable")
+            ? "unreachable"
+            : "rejected";
+  return { ok: false, reason };
 }
+
+/** V163: logout reaches the named backend's own host, with that backend's token. */
+export async function logoutBackend(base: string): Promise<void> {
+  const token = await csrfFor(base);
+  try {
+    await fetch(`${base}/accounts/logout/`, {
+      method: "POST",
+      credentials: "include",
+      headers: { "X-CSRFToken": token },
+      redirect: "manual",
+    });
+  } catch {
+    // local state is cleared by the caller either way
+  }
+  csrfTokens.delete(base);
+}
+
 
 export function fetchRoutes(networkId: string): Promise<Route[]> {
   return api<Route[]>(`/api/app/networks/${networkId}/routes/`);

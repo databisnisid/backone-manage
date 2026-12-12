@@ -195,6 +195,9 @@ export interface Network {
   network_id: string;
   name: string;
   description: string;
+  /** V157: superuser-only — absent from the payload for every other user. */
+  controller?: string;
+  controller_uri?: string;
   ip_allocation: string;
   member_count: number;
   route_count: number;
