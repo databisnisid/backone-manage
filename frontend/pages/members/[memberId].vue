@@ -452,6 +452,7 @@
 <script setup lang="ts">
 import type { TelemetryResponse } from "~/types/api";
 import { fmtDateTime, fmtRelative } from "~/utils/format";
+import { errorText, ruleCode, ruleMessage } from "~/utils/errors";
 
 const data = ref<TelemetryResponse | null>(null);
 /** V73: ticking clock so relative labels advance without a reload. */
@@ -517,7 +518,7 @@ async function resolveAddress() {
   } catch (e: any) {
     if (token !== geocodeToken) return;
     preview.value = { lat: null, lng: null };
-    geocodeHint.value = ruleMessage(e?.data || e) || "Address not found";
+    geocodeHint.value = ruleMessage(e) || "Address not found";
   }
 }
 
@@ -551,19 +552,6 @@ async function openEdit() {
   modalOpen.value = true;
 }
 
-function ruleMessage(data: any): string {
-  const rule = data?.rule;
-  if (rule === "superuser_no_member_write") {
-    return "A superuser cannot write members (platform operator, not tenant).";
-  }
-  if (rule && rule !== "perm_missing") return `Denied: ${rule}`;
-  if (typeof data?.error === "string") return data.error;
-  if (data?.error && typeof data.error === "object") {
-    return Object.values(data.error).flat().join(" ") || "Request failed";
-  }
-  return "Request failed";
-}
-
 async function submit() {
   if (!data.value) return;
   saving.value = true;
@@ -583,8 +571,8 @@ async function submit() {
     data.value.member.lat = row.lat;
     data.value.member.lng = row.lng;
     preview.value = { lat: row.lat, lng: row.lng };
-  } catch (e: any) {
-    error.value = ruleMessage(e?.data || e);
+  } catch (e) {
+    error.value = ruleMessage(e);
   } finally {
     saving.value = false;
   }
@@ -598,18 +586,17 @@ async function remove() {
   }
   try {
     await deleteMember(id);
-  } catch (e: any) {
-    const body = e?.data;
-    if (body?.rule === "controller_refused_delete") {
+  } catch (e) {
+    if (ruleCode(e) === "controller_refused_delete") {
       // §V42: the controller no longer has this member, so the row can only be
       // dropped locally — and only after the caller sees the refusal.
-      const refusal = typeof body.error === "string" ? body.error : "controller refused delete";
+      const refusal = errorText(e) || "controller refused delete";
       if (!confirm(`${refusal}\n\nDrop the local row anyway (leaves the controller alone)?`)) {
         return;
       }
       await deleteMember(id, true);
     } else {
-      alert(ruleMessage(body || e));
+      alert(ruleMessage(e));
       return;
     }
   }

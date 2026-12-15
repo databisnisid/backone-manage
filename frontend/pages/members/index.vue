@@ -204,6 +204,7 @@
 
 <script setup lang="ts">
 import type { Member, MemberList, Network, ControllerMemberOption } from "~/types/api";
+import { ruleMessage } from "~/utils/errors";
 import type { MemberCreateBody } from "~/utils/api";
 
 const PAGE_SIZE = 50;
@@ -342,7 +343,7 @@ async function resolveAddress() {
   } catch (e: any) {
     if (token !== geocodeToken) return;
     preview.value = { lat: null, lng: null };
-    geocodeHint.value = ruleMessage(e?.data || e) || "Address not found";
+    geocodeHint.value = ruleMessage(e) || "Address not found";
   }
 }
 
@@ -419,8 +420,8 @@ async function submit() {
     modalOpen.value = false;
     // §V134: the detail page is the proof the row exists as written.
     navigateTo(`/members/${encodeURIComponent(form.member_id)}`);
-  } catch (e: any) {
-    error.value = ruleMessage(e?.data || e);
+  } catch (e) {
+    error.value = ruleMessage(e);
   } finally {
     saving.value = false;
   }
