@@ -17,7 +17,9 @@
           class="max-w-sm"
         />
         <p v-if="error" class="text-sm text-(--ui-color-error-500)">{{ error }}</p>
-        <p class="text-xs text-(--ui-text-dimmed)">{{ total }} snapshots</p>
+        <p class="text-xs text-(--ui-text-dimmed)">
+          Showing {{ rows.length }} of {{ total }} snapshots
+        </p>
         <div class="overflow-hidden rounded-lg border border-default bg-(--ui-bg) shadow-sm">
           <table class="w-full text-sm">
             <thead>
