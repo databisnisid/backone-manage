@@ -572,6 +572,13 @@ export interface ControllerMemberOption {
 }
 
 // -- MQTT telemetry list (SPEC §I, V59/V60) --
+export interface MqttList {
+  rows: MqttTelemetryRow[];
+  total: number;
+  page: number;
+  page_size: number;
+}
+
 export interface MqttTelemetryRow {
   member_id: string;
   name: string | null;

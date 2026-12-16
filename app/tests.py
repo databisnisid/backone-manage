@@ -1630,9 +1630,12 @@ class MqttListApiTests(TestCase):
         # Orphan: no Members row anywhere, so the scope must drop it.
         Mqtt(member_id="node-orphan", hostname="host-x").save()
 
-    def _rows(self, user=None):
+    def _body(self, user=None, **params):
         self.client.force_login(user or self.user)
-        return self.client.get(reverse("app_mqtt")).json()
+        return self.client.get(reverse("app_mqtt"), params).json()
+
+    def _rows(self, user=None, **params):
+        return self._body(user, **params)["rows"]
 
     def test_requires_login(self):
         res = self.client.get(reverse("app_mqtt"))
@@ -1711,6 +1714,67 @@ class MqttListApiTests(TestCase):
             updated_at=timezone.now() - timedelta(days=1, seconds=60)
         )
         self.assertFalse(self._rows()[0]["is_fresh"])
+
+    def test_payload_is_one_shape_with_page_keys(self):
+        """V174: never a bare array; the four keys are always present."""
+        body = self._body()
+        self.assertEqual(sorted(body), ["page", "page_size", "rows", "total"])
+        self.assertEqual(body["page"], 1)
+        self.assertEqual(body["page_size"], 50)
+        self.assertEqual(body["total"], 1)
+
+    def test_page_size_bounds_and_out_of_range_page(self):
+        """V152/V172: junk reads the default, above 200 clips, past-end page is
+        an empty row list with the true total rather than a 404."""
+        self.assertEqual(self._body(page_size="junk")["page_size"], 50)
+        self.assertEqual(self._body(page_size="0")["page_size"], 50)
+        self.assertEqual(self._body(page_size="-4")["page_size"], 50)
+        self.assertEqual(self._body(page_size="9999")["page_size"], 200)
+        self.assertEqual(self._body(page="0")["page"], 1)
+        past_end = self._body(page="9")
+        self.assertEqual(past_end["rows"], [])
+        self.assertEqual(past_end["total"], 1)
+
+    def test_search_filters_total_and_rows_together(self):
+        """V172: `q` runs in SQL over member name plus the Mqtt columns, and
+        `total` counts the same filtered set (V149)."""
+        self.assertEqual(len(self._rows(q="Node A")), 1)  # Members.name
+        self.assertEqual(len(self._rows(q="node-a")), 1)  # Mqtt.member_id
+        self.assertEqual(len(self._rows(q="host-a")), 1)  # Mqtt.hostname
+        self.assertEqual(len(self._rows(q="10.0.0")), 1)  # Mqtt.ipaddress
+        miss = self._body(q="nothing-matches")
+        self.assertEqual(miss["rows"], [])
+        self.assertEqual(miss["total"], 0)
+
+    def test_blank_search_reads_as_no_filter(self):
+        """V174: whitespace-only `q` is not a match against nothing."""
+        for blank in ("", "   "):
+            self.assertEqual(self._body(q=blank)["total"], 1)
+
+    def test_paging_visits_every_row_once(self):
+        """V172/V173: paging reaches every snapshot, no duplicate and no gap."""
+        from mqtt.models import Mqtt
+
+        with mock.patch.object(
+            Members, "is_online", autospec=True, return_value=True
+        ), mock.patch("members.models.Zerotier") as zt_member:
+            zt_member.return_value.set_member.return_value = FAKE_MEMBER
+            zt_member.return_value.get_member_peers.return_value = FAKE_PEERS
+            Members(
+                name="Older Node", member_id="node-b", network=self.net
+            ).save()
+            Mqtt(member_id="node-b", hostname="host-b").save()
+
+        seen = []
+        page = 1
+        while True:
+            body = self._body(page=str(page), page_size="1")
+            if not body["rows"]:
+                break
+            seen.extend(r["member_id"] for r in body["rows"])
+            page += 1
+        self.assertEqual(sorted(seen), ["node-a", "node-b"])
+        self.assertEqual(len(seen), len(set(seen)))
 
 
 class NetworkRulesFeatureGateTests(TestCase):

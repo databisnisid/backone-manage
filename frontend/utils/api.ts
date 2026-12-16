@@ -23,7 +23,7 @@ export function apiErrorText(e: unknown): string {
 
 import { baseKey, useBackendStore } from "~/stores/backend";
 import type { Controller, WebFilter, WebFilterOrg, WebFilterMember, ZabbixConfig, MonitorRule, MonitorItem, MonitorHistoryRow, HSUser, HSNode, HSPreauthkey, LicenseItem, OrgWithDevices, GroupOrg, SiteItem, Branding } from "~/types/api";
-import type { Route, NetworkDetail, NetworkRules, AccessLogs, MemberWritable, ControllerMemberOption, MqttTelemetryRow, RuleMode, RuleValidation, RuleCheatsheet, TemplateConfig } from "~/types/api";
+import type { Route, NetworkDetail, NetworkRules, AccessLogs, MemberWritable, ControllerMemberOption, MqttList, MqttTelemetryRow, RuleMode, RuleValidation, RuleCheatsheet, TemplateConfig } from "~/types/api";
 // CSRF tokens, one per backend base: up to two live tenants share this module (V162).
 const csrfTokens = new Map<string, string>();
 
@@ -565,9 +565,18 @@ export function fetchAccessLogs(): Promise<AccessLogs> {
   return api<AccessLogs>("/api/app/access-logs/");
 }
 
-// SPEC V59: telemetry rows scoped by the backend; no query params.
-export function fetchMqttRows(): Promise<MqttTelemetryRow[]> {
-  return api<MqttTelemetryRow[]>("/api/app/mqtt/");
+// SPEC V59/V172: paging and search both run server-side, so a row on page 40
+// is found by typing its name.
+export function fetchMqttRows(
+  params: { page?: number; page_size?: number; q?: string } = {},
+): Promise<MqttList> {
+  const search = new URLSearchParams();
+  if (params.page) search.set("page", String(params.page));
+  if (params.page_size) search.set("page_size", String(params.page_size));
+  const q = params.q?.trim();
+  if (q) search.set("q", q);
+  const qs = search.toString();
+  return api<MqttList>(`/api/app/mqtt/${qs ? `?${qs}` : ""}`);
 }
 
 // ── Member writes (SPEC §C) ──

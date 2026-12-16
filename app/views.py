@@ -190,10 +190,6 @@ def _feature_forbidden(request, flag):
     return JsonResponse({"error": "forbidden"}, status=403)
 
 
-# V59 cap for the SPA telemetry list. `ponytail:` no server pagination — add
-# paging when >200 members' snapshots matter.
-MQTT_LIST_LIMIT = 200
-
 @login_required
 @never_cache
 def me(request):
@@ -3174,10 +3170,11 @@ def network_controller_members(request, network_id):
 @login_required
 @never_cache
 def mqtt_list(request):
-    """Read-only telemetry list for the SPA /mqtt page (SPEC V59, V60, V124).
-    `Mqtt.member_id` is a plain CharField with no FK and no org column, so the
-    scope is resolved through this caller's member set. Newest snapshot first;
-    the page searches in the browser.
+    """Read-only telemetry list for the SPA /mqtt page (SPEC V59, V60, V124,
+    V172-V174). `Mqtt.member_id` is a plain CharField with no FK and no org
+    column, so the scope is resolved through this caller's member set. Paged
+    and searched in SQL so a 2000-member tenant reaches every row; newest
+    snapshot first, `-id` breaking ties so no row can land on two pages.
     """
 
     # V124: the same permission the Wagtail MQTT snippet menu requires, so the
@@ -3188,11 +3185,32 @@ def mqtt_list(request):
     if request.method != "GET":
         return JsonResponse({"error": "method not allowed"}, status=405)
 
+    page, page_size = _page_number(request), _page_size(request)
+
     names = {}
     for member_id, name in member_qs(request).order_by("id").values_list(
         "member_id", "name"
     ):
         names.setdefault(member_id, name)
+
+    qs = Mqtt.objects.filter(member_id__in=names.keys())
+    # V174: absent, empty and whitespace-only all read as "no filter".
+    needle = (request.GET.get("q") or "").strip()
+    if needle:
+        # `name` lives on Members, the other three columns on Mqtt; the
+        # subquery keeps the name match inside the caller's own org scope.
+        name_hits = member_qs(request).filter(name__icontains=needle).values(
+            "member_id"
+        )
+        qs = qs.filter(
+            Q(member_id__icontains=needle)
+            | Q(hostname__icontains=needle)
+            | Q(ipaddress__icontains=needle)
+            | Q(member_id__in=name_hits)
+        )
+    # V149/V172: total counts the same filtered set the rows came from.
+    total = qs.count()
+    start = (page - 1) * page_size
 
     now = timezone.now()
     delay = settings.ONLINE_STATUS_DELAY
@@ -3210,8 +3228,8 @@ def mqtt_list(request):
                 m.updated_at and (now - m.updated_at).total_seconds() < delay
             ),
         }
-        for m in Mqtt.objects.filter(member_id__in=names.keys()).order_by(
-            "-updated_at"
-        )[:MQTT_LIST_LIMIT]
+        for m in qs.order_by("-updated_at", "-id")[start : start + page_size]
     ]
-    return JsonResponse(data, safe=False)
+    return JsonResponse(
+        {"rows": data, "total": total, "page": page, "page_size": page_size}
+    )
