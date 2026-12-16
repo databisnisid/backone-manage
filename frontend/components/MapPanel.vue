@@ -92,6 +92,7 @@ import type { Member, Route } from "~/types/api";
 import { useBackendStore } from "~/stores/backend";
 import { MarkerClusterer, type Renderer } from "@googlemaps/markerclusterer";
 import { zoomToFit } from "~/utils/mapZoom";
+import { pinColor } from "~/utils/pinColor";
 const logoUrl = "/images/backone-logo.png";
 
 const config = useRuntimeConfig();
@@ -127,13 +128,6 @@ const LEGEND_GROUPS = [
 ] as const;
 type GroupKey = (typeof LEGEND_GROUPS)[number]["key"];
 
-/** Pin color keeps the dashboard precedence (NEW > PROBLEM > ONLINE > OFFLINE)
- *  while the legend only splits presence: ONLINE / OFFLINE. */
-function pinColor(m: Member): string {
-  if (m.is_new) return "#0ea5e9";
-  if (m.is_problem) return "#dc2626";
-  return m.is_online ? "#16a34a" : "#64748b";
-}
 function legendKey(m: Member): GroupKey {
   return m.is_online ? "is_online" : "is_offline";
 }
@@ -202,11 +196,13 @@ const props = withDefaults(
     height?: string;
     zoom?: number;
     single?: boolean;
+    /** Single-pin color (member detail passes its status color). */
+    color?: string;
     members?: Member[];
     routes?: Route[];
     center?: { lat: number; lng: number };
   }>(),
-  { lat: null, lng: null, height: "h-[600px]", zoom: 15, single: false },
+  { lat: null, lng: null, height: "h-[600px]", zoom: 15, single: false, color: "#0ea5e9" },
 );
 
 /** Google's classic night styling. Static on purpose: a cloud `mapId` would
@@ -528,7 +524,7 @@ async function loadMap() {
     // the member edit modal has a map to show before any geocode lands.
     map.setOptions({ streetViewControl: false });
     if (props.lat != null && props.lng != null) {
-      addMemberMarker({ lat: props.lat, lng: props.lng, name: "", member_id: "", color: "#0ea5e9" })
+      addMemberMarker({ lat: props.lat, lng: props.lng, name: "", member_id: "", color: props.color })
         .setMap(map);
     }
   } else {
@@ -556,7 +552,17 @@ watch(
     const loc = { lat: props.lat, lng: props.lng };
     map.setCenter(loc);
     if (markers[0]) markers[0].setPosition(loc);
-    else addMemberMarker({ lat: loc.lat, lng: loc.lng, name: "", member_id: "", color: "#0ea5e9" }).setMap(map);
+    else addMemberMarker({ lat: loc.lat, lng: loc.lng, name: "", member_id: "", color: props.color }).setMap(map);
+  },
+);
+
+// Single-pin color follows the member status (online/offline/problem/new) so a
+// polled status flip repaints the pin without moving or remounting the map.
+watch(
+  () => props.color,
+  (c) => {
+    if (!props.single || !map || !markers[0]) return;
+    markers[0].setIcon(makeMarkerIcon(c));
   },
 );
 

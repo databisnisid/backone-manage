@@ -160,6 +160,7 @@
               <MapPanel
                 :lat="data.member.lat"
                 :lng="data.member.lng"
+                :color="pinColor(data.member)"
                 height="h-[300px] lg:h-full"
                 :zoom="15"
                 single
@@ -453,6 +454,7 @@
 import type { TelemetryResponse } from "~/types/api";
 import { fmtDateTime, fmtRelative } from "~/utils/format";
 import { errorText, ruleCode, ruleMessage } from "~/utils/errors";
+import { pinColor } from "~/utils/pinColor";
 
 const data = ref<TelemetryResponse | null>(null);
 /** V73: ticking clock so relative labels advance without a reload. */

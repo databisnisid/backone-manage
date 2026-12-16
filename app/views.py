@@ -471,6 +471,7 @@ def member_telemetry(request, member_id):
                 else None
             ),
             "is_problem": 1 if problems.exists() else 0,
+            "is_new": 1 if is_new(member) else 0,
             "lat": _parse_lat_lng(member.location)[0],
             "lng": _parse_lat_lng(member.location)[1],
             # V100/V104: same helper as the list, never a second formula.

@@ -2816,6 +2816,8 @@ class QuantumPayloadTests(_Seeded):
         self.assertEqual(
             r.json()["member"]["quantum"], {"ready": True, "version": "2.1.0"}
         )
+        # Detail map pin color follows status precedence (NEW > PROBLEM > ONLINE > OFFLINE).
+        self.assertEqual(r.json()["member"]["is_new"], 1)
 
     def test_unreadable_record_is_null_not_an_error(self):
         self.make_member("qn-d", "{bad")

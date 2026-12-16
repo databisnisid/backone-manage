@@ -139,6 +139,7 @@ export interface MemberDetailInfo {
   organization: string | null;
   network: { network_id: string; name: string } | null;
   is_problem: number;
+  is_new: number;
   lat: number | null;
   lng: number | null;
   quantum: { ready: boolean; version: string } | null;
