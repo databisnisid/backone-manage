@@ -5,7 +5,7 @@ from django.utils import timezone
 from django.conf import settings
 from django.core.exceptions import ObjectDoesNotExist, MultipleObjectsReturned
 from mqtt.models import Mqtt
-from members.models import Members
+from mqtt.redis_to_db import link_members_to_mqtt
 
 logger = logging.getLogger(__name__)
 
@@ -183,22 +183,7 @@ def on_message(client, userdata, message):
     mqtt_member.rssi_signal = rssi_signal
     mqtt_member.save()
 
-    # members = Members.objects.filter(member_id=member_id, mqtt=None)
-    members = Members.objects.filter(member_id=member_id)
-
-    for member in members:
-        if member.mqtt:
-            if member.mqtt.member_id != mqtt_member.member_id:
-                member.mqtt = mqtt_member
-                member.is_waf = mqtt_member.is_waf
-                member.save()
-            else:
-                member.is_waf = mqtt_member.is_waf
-                member.save()
-        else:
-            member.mqtt = mqtt_member
-            member.is_waf = mqtt_member.is_waf
-            member.save()
+    link_members_to_mqtt(member_id, mqtt_member)
 
     """
     members = Members.objects.filter(member_id=member_id)

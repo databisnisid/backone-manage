@@ -6,7 +6,21 @@ from mqtt.models import Mqtt
 
 
 logger = logging.getLogger(__name__)
-# from members.models import Members
+
+
+def link_members_to_mqtt(member_id, mqtt_member):
+    """Point every member row sharing ``member_id`` at this snapshot.
+
+    Uses queryset.update() on purpose: Members.save() POSTs to ZeroTier, and
+    telemetry ingest must not depend on the controller (B25, V175).
+    """
+    from members.models import Members
+
+    Members.objects.filter(member_id=member_id).update(
+        mqtt=mqtt_member,
+        is_waf=mqtt_member.is_waf,
+        updated_at=timezone.now(),
+    )
 
 
 def delete_from_mqtt(member_id):

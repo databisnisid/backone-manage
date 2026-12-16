@@ -6,6 +6,7 @@ from members.models import Members
 # from mqtt.models import Mqtt
 from .models import Mqtt
 from django.core.exceptions import MultipleObjectsReturned, ObjectDoesNotExist
+from django.utils import timezone
 from connectors.drivers import mqtt, ping
 from controllers.workers import zt_check_member_peers
 
@@ -97,9 +98,11 @@ def get_quota():
                 quota_current, quota_total, quota_day, quota_type
             )
 
-            member.quota_first = mqtt_quota_first
-            member.quota_first_prev = mqtt_quota_first_prev
-            member.save()
+            Members.objects.filter(pk=member.pk).update(
+                quota_first=mqtt_quota_first,
+                quota_first_prev=mqtt_quota_first_prev,
+                updated_at=timezone.now(),
+            )
             """
             try:
                 mqtt = Mqtt.objects.get(member_id=member.member_id)
