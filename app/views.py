@@ -82,7 +82,7 @@ def _jitter(member_id, scale):
     return (a * 2 - 1) * scale, (b * 2 - 1) * scale
 
 
-_SERIAL_ID = re.compile(r"\(([0-9a-f]{6,})\)")
+_SERIAL_ID = re.compile(r"\(([0-9a-f]{6,})\)|BackOne-([0-9a-f]{6,})")
 
 
 def _remote_id(serial):
@@ -97,7 +97,7 @@ def _remote_id(serial):
     """
     serial = (serial or "").strip()
     m = _SERIAL_ID.search(serial)
-    return m.group(1) if m else serial
+    return (m.group(1) or m.group(2)) if m else serial
 
 
 def _remote_urls(user, is_online, serial):

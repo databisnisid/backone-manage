@@ -1560,6 +1560,7 @@ class RemoteAccessTests(TestCase):
         from app.views import _remote_id
 
         self.assertEqual(_remote_id("BackOne2026 (60beb40956f7)"), "60beb40956f7")
+        self.assertEqual(_remote_id("BackOne-60beb429c2d6"), "60beb429c2d6")
         self.assertEqual(_remote_id(" 60beb40956f7 "), "60beb40956f7")
         self.assertEqual(_remote_id(""), "")
         self.assertEqual(_remote_id(None), "")
