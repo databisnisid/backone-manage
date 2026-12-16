@@ -1,13 +1,13 @@
 <template>
-  <div class="login-bg min-h-screen flex items-center justify-center relative overflow-hidden">
+  <div class="login-bg min-h-screen flex flex-col items-center relative overflow-hidden px-4 pt-[6vh]">
     <canvas ref="canvasRef" class="particle-canvas" />
 
-    <div class="flex flex-col items-center justify-center relative z-10">
-      <div class="flex flex-col items-center mb-8">
-        <img :src="branding.logo" :alt="branding.title ?? BRAND_FALLBACK" class="w-40 h-40 opacity-90 drop-shadow-2xl object-contain animate-bounce" />
+    <div class="w-full max-w-xl flex flex-col items-center justify-center relative z-10">
+      <div class="flex flex-col items-center mb-6">
+        <img :src="branding.logo" :alt="branding.title ?? BRAND_FALLBACK" class="w-32 h-32 opacity-90 drop-shadow-2xl object-contain animate-bounce" />
       </div>
 
-      <div class="w-full max-w-md bg-(--ui-bg) text-default rounded-lg shadow p-8">
+      <div class="w-full bg-(--ui-bg) text-default rounded-lg shadow p-8">
         <!-- Backend selector: hidden when the deployment probes credentials (V158) -->
         <div v-if="!backend.autoProbe" class="mb-4">
           <label class="block text-sm font-medium text-default mb-1">Server</label>
