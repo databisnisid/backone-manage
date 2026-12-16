@@ -146,7 +146,12 @@ def is_operationaltime(member):
 def check_members_vs_rules(member, is_online):
     result = []
     #rules = MonitorRules.objects.all()
-    rules = MonitorRules.objects.filter(organization=member.user.organization)
+    organization_id = member.organization_id
+    if organization_id is None and member.user_id is not None:
+        organization_id = member.user.organization_id
+    if organization_id is None:
+        return result
+    rules = MonitorRules.objects.filter(organization_id=organization_id)
     for rule in rules:
         if is_problem(member, rule, is_online):
             result.append(rule)

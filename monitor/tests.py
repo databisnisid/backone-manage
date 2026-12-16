@@ -1,6 +1,13 @@
-from django.test import TestCase
+from datetime import timedelta
 
+from django.test import TestCase
+from django.utils import timezone
+
+from accounts.models import Features, Organizations
+from members.models import Members
+from monitor.models import MonitorItems, MonitorRules
 from monitor.utils import (
+    check_members_vs_rules,
     compare_values,
     is_problem_cpu,
     is_problem_memory,
@@ -77,3 +84,24 @@ class ThresholdTests(TestCase):
 
     def test_quota_day_empty_total_false(self):
         self.assertFalse(is_problem_quota_first_day(FakeMqtt(quota=(0, 0, 0, "")), 100))
+
+class MemberWithoutOwnerTests(TestCase):
+    """Prod members can have user_id NULL (network has no owner) while the
+    organization is still set; monitor must scope by organization, not owner."""
+
+    def test_member_without_user_uses_organization(self):
+        features = Features.objects.create(name="Default", number_of_member=100)
+        org = Organizations(name="Org", features=features)
+        org.save()
+        item = MonitorItems(name="Online", item_id="online_status")
+        item.save()
+        rule = MonitorRules(name="rule", organization=org, item=item, item_threshold=1)
+        MonitorRules.objects.bulk_create([rule])
+        member = Members(
+            name="m",
+            member_id="m1",
+            organization=org,
+            user=None,
+            online_at=timezone.now().date() - timedelta(days=1),
+        )
+        self.assertEqual(check_members_vs_rules(member, False), [rule])
