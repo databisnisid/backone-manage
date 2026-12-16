@@ -62,9 +62,9 @@
 <script setup lang="ts">
 import type { Member, Route } from "~/types/api";
 import { useBackendStore } from "~/stores/backend";
-import logoSvgUrl from "~/assets/images/backone-logo.svg";
 import { MarkerClusterer } from "@googlemaps/markerclusterer";
 import { zoomToFit } from "~/utils/mapZoom";
+const logoUrl = "/images/backone-logo.png";
 
 const config = useRuntimeConfig();
 const apiKey = config.public.googleMapsApiKey || "";
@@ -184,7 +184,7 @@ const logoLoaded = new Promise<void>((resolve) => {
   logoImg.crossOrigin = "anonymous";
   logoImg.onload = () => { logoReady = true; resolve(); };
   logoImg.onerror = () => resolve();
-  logoImg.src = logoSvgUrl;
+  logoImg.src = logoUrl;
 });
 
 /* ---- Marker icon builder (teardrop pin + logo via canvas) ---- */
