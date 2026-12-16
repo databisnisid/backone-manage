@@ -1537,6 +1537,25 @@ class RemoteAccessTests(TestCase):
         self.assertIsNone(detail["ssh_url"])
         self.assertIsNone(detail["web_url"])
 
+    def test_remote_urls_read_live_serial_when_mqtt_row_missing(self):
+        """V58: serial comes from live message (Redis), not only Mqtt row."""
+        from mqtt.models import Mqtt
+
+        Mqtt.objects.all().delete()
+        self._join_group()
+        with mock.patch(
+            "members.models.get_msg_by_index",
+            return_value="BackOne2026 (60beb40956f7)",
+        ):
+            row = self._rows(self.user)[0]
+        self.assertEqual(
+            row["ssh_url"], "https://remote.manage.backone.cloud/rtty/60beb40956f7"
+        )
+        self.assertEqual(
+            row["web_url"],
+            "https://remote.manage.backone.cloud/web/60beb40956f7/http/127.0.0.1:80/",
+        )
+
     def test_remote_id_extracts_parenthesised_hex_and_keeps_bare_ids(self):
         from app.views import _remote_id
 

@@ -319,11 +319,19 @@ def members(request):
             entry["mqtt"] = _mqtt_summary(m)
 
     # Remote access (V58): gates resolved once per request, not per row.
+    # Serial comes from the live MQTT message (Redis first, DB fallback) via
+    # the same `Members.serialnumber()` the admin button uses; the Mqtt DB
+    # snapshot row can be absent while telemetry is live in Redis, so the
+    # stored `Mqtt.serialnumber` column is only a fallback.
     for entry in data:
+        member = member_by_id[entry["id"]]
+        serial = member.serialnumber() or getattr(
+            mqtt_by_member_id.get(entry["member_id"]), "serialnumber", ""
+        )
         entry["ssh_url"], entry["web_url"] = _remote_urls(
             request.user,
             entry["is_online"],
-            getattr(mqtt_by_member_id.get(entry["member_id"]), "serialnumber", ""),
+            serial,
         )
     return JsonResponse(
         {"rows": data, "total": total, "page": page, "page_size": page_size}
@@ -535,10 +543,11 @@ def member_telemetry(request, member_id):
         }
     # V145: same gate and builder as the list, resolved from the row's own
     # online answer and serial so the detail buttons cannot drift.
+    serial = member.serialnumber() or (getattr(m, "serialnumber", "") if m else "")
     ssh_url, web_url = _remote_urls(
         request.user,
         data["member"]["is_online"],
-        getattr(m, "serialnumber", ""),
+        serial,
     )
     data["member"]["ssh_url"] = ssh_url
     data["member"]["web_url"] = web_url
