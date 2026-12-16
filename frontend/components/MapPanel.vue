@@ -90,7 +90,7 @@
 <script setup lang="ts">
 import type { Member, Route } from "~/types/api";
 import { useBackendStore } from "~/stores/backend";
-import { MarkerClusterer } from "@googlemaps/markerclusterer";
+import { MarkerClusterer, type Renderer } from "@googlemaps/markerclusterer";
 import { zoomToFit } from "~/utils/mapZoom";
 const logoUrl = "/images/backone-logo.png";
 
@@ -293,15 +293,45 @@ function makeMarkerIcon(statusColor: string): google.maps.Icon {
 
 /* ---- Add / refresh markers ---- */
 
+/** Presence group per pin, so a cluster can be colored by what it holds.
+ *  WeakMap keeps the marker objects untouched. */
+const markerGroup = new WeakMap<google.maps.Marker, GroupKey>();
+
+/** Cluster bubble colored by dominant presence: any offline majority is gray,
+ *  otherwise green — matches the ONLINE/OFFLINE legend swatches. */
+const clusterRenderer: Renderer = {
+  render: ({ count, position, markers }, _stats, _map) => {
+    const keys = (markers ?? []).map((mk) => markerGroup.get(mk as google.maps.Marker));
+    const offline = keys.filter((k) => k === "is_offline").length;
+    const color = keys.length > 0 && offline * 2 > keys.length ? "#64748b" : "#16a34a";
+    const svg = `<svg fill="${color}" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" width="50" height="50">
+<circle cx="120" cy="120" opacity=".6" r="70" />
+<circle cx="120" cy="120" opacity=".3" r="90" />
+<circle cx="120" cy="120" opacity=".2" r="110" />
+<text x="50%" y="50%" style="fill:#fff" text-anchor="middle" font-size="50" dominant-baseline="middle" font-family="roboto,arial,sans-serif">${count}</text>
+</svg>`;
+    return new google.maps.Marker({
+      position,
+      zIndex: Number(google.maps.Marker.MAX_ZINDEX) + count,
+      title: `Cluster of ${count} markers`,
+      icon: {
+        url: `data:image/svg+xml;base64,${btoa(svg)}`,
+        anchor: new google.maps.Point(25, 25),
+      },
+    });
+  },
+};
+
 /** Exact coords, no offset: the clusterer resolves overlaps. */
 function addMemberMarker(m: {
-  lat: number; lng: number; name: string; member_id: string; color: string;
+  lat: number; lng: number; name: string; member_id: string; color: string; key: GroupKey;
 }): google.maps.Marker {
   const marker = new google.maps.Marker({
     position: { lat: m.lat, lng: m.lng },
     title: m.name,
     icon: makeMarkerIcon(m.color),
   });
+  markerGroup.set(marker, m.key);
   if (m.member_id) {
     marker.addListener("click", () => {
       window.location.assign(`/members/${encodeURIComponent(m.member_id)}`);
@@ -348,10 +378,11 @@ function renderMarkers() {
 
   const created: google.maps.Marker[] = [];
   for (const m of shown) {
-    if (hidden.value.includes(legendKey(m))) continue;
+    const key = legendKey(m);
+    if (hidden.value.includes(key)) continue;
     const color = pinColor(m);
     created.push(addMemberMarker({
-      lat: m.lat, lng: m.lng, name: m.name, member_id: m.member_id, color,
+      lat: m.lat, lng: m.lng, name: m.name, member_id: m.member_id, color, key,
     }));
     if (m.is_new) {
       flyers.push(new google.maps.Circle({
@@ -364,7 +395,7 @@ function renderMarkers() {
     clusterer.addMarkers(created);
   } else {
     // Same effect as the dashboard map: nearby pins collapse into a count bubble.
-    clusterer = new MarkerClusterer({ map, markers: created });
+    clusterer = new MarkerClusterer({ map, markers: created, renderer: clusterRenderer });
   }
 }
 

@@ -206,6 +206,7 @@ export interface Network {
 export interface Summary {
   members: number;
   online: number;
+  offline: number;
   problems: number;
   networks: number;
 }

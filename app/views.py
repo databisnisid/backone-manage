@@ -581,10 +581,12 @@ def networks(request):
 @never_cache
 def summary(request):
     members = member_qs(request)
+    total = members.count()
     online_count = sum(1 for m in members if m.is_online())
     data = {
-        "members": members.count(),
+        "members": total,
         "online": online_count,
+        "offline": total - online_count,
         "problems": problem_qs(request).count(),
         "networks": network_qs(request).count(),
     }

@@ -45,7 +45,7 @@ const config = useRuntimeConfig();
 const cards = computed(() => [
   { label: "Members", value: summary.value?.members ?? 0, color: "text-(--ui-text)" },
   { label: "Online", value: summary.value?.online ?? 0, color: "text-emerald-600" },
-  { label: "Problems", value: summary.value?.problems ?? 0, color: "text-red-600" },
+  { label: "Offline", value: summary.value?.offline ?? 0, color: "text-red-600" },
   { label: "Networks", value: summary.value?.networks ?? 0, color: "text-sky-600" },
 ]);
 const refresh = async () => {
