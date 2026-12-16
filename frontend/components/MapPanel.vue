@@ -57,7 +57,6 @@
       v-if="ready && !single"
       class="absolute right-3 top-16 z-10 w-40 rounded-lg border border-default bg-(--ui-bg) p-2 text-xs shadow-sm"
     >
-      <p class="mb-1 text-center text-sm font-semibold">SITES</p>
       <button
         v-for="g in LEGEND_GROUPS"
         :key="g.key"
@@ -123,28 +122,27 @@ const visible = ref<(Member & { lat: number; lng: number })[]>([]);
 /* ---- SITES legend (dashboard parity) ---- */
 
 const LEGEND_GROUPS = [
-  { key: "is_new", label: "NEW", color: "#0ea5e9" },
-  { key: "is_problem", label: "PROBLEM", color: "#dc2626" },
   { key: "is_online", label: "ONLINE", color: "#16a34a" },
   { key: "is_offline", label: "OFFLINE", color: "#64748b" },
 ] as const;
 type GroupKey = (typeof LEGEND_GROUPS)[number]["key"];
-const GROUP_COLOR = Object.fromEntries(LEGEND_GROUPS.map((g) => [g.key, g.color])) as Record<GroupKey, string>;
 
-/** One group per member, same precedence the dashboard uses: NEW wins over
- *  PROBLEM, so a freshly joined node is not double-counted. */
-function groupOf(m: Member): GroupKey {
-  if (m.is_new) return "is_new";
-  if (m.is_problem) return "is_problem";
-  if (m.is_online) return "is_online";
-  return "is_offline";
+/** Pin color keeps the dashboard precedence (NEW > PROBLEM > ONLINE > OFFLINE)
+ *  while the legend only splits presence: ONLINE / OFFLINE. */
+function pinColor(m: Member): string {
+  if (m.is_new) return "#0ea5e9";
+  if (m.is_problem) return "#dc2626";
+  return m.is_online ? "#16a34a" : "#64748b";
+}
+function legendKey(m: Member): GroupKey {
+  return m.is_online ? "is_online" : "is_offline";
 }
 
 /** Groups the user switched off. Empty = every pin drawn. */
 const hidden = ref<GroupKey[]>([]);
 const counts = computed(() => {
-  const c: Record<GroupKey, number> = { is_new: 0, is_problem: 0, is_online: 0, is_offline: 0 };
-  for (const m of visible.value) c[groupOf(m)]++;
+  const c: Record<GroupKey, number> = { is_online: 0, is_offline: 0 };
+  for (const m of visible.value) c[legendKey(m)]++;
   return c;
 });
 function toggleGroup(key: GroupKey) {
@@ -350,9 +348,8 @@ function renderMarkers() {
 
   const created: google.maps.Marker[] = [];
   for (const m of shown) {
-    const key = groupOf(m);
-    if (hidden.value.includes(key)) continue;
-    const color = GROUP_COLOR[key];
+    if (hidden.value.includes(legendKey(m))) continue;
+    const color = pinColor(m);
     created.push(addMemberMarker({
       lat: m.lat, lng: m.lng, name: m.name, member_id: m.member_id, color,
     }));
