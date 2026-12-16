@@ -51,6 +51,35 @@
     >
       No members match
     </div>
+    <!-- SITES legend: parity with the Wagtail dashboard map box. Per-group
+         count, click hides that group, TOTAL restores every group. -->
+    <div
+      v-if="ready && !single"
+      class="absolute right-3 top-16 z-10 w-40 rounded-lg border border-default bg-(--ui-bg) p-2 text-xs shadow-sm"
+    >
+      <p class="mb-1 text-center text-sm font-semibold">SITES</p>
+      <button
+        v-for="g in LEGEND_GROUPS"
+        :key="g.key"
+        type="button"
+        class="flex w-full items-center gap-2 px-1 py-0.5 text-left disabled:opacity-40"
+        :class="{ 'line-through': hidden.includes(g.key) }"
+        :disabled="!counts[g.key]"
+        @click="toggleGroup(g.key)"
+      >
+        <span class="size-2 shrink-0 rounded-full" :style="{ background: g.color }" />
+        <span class="flex-1">{{ g.label }}</span>
+        <span class="font-mono">{{ counts[g.key] }}</span>
+      </button>
+      <button
+        type="button"
+        class="mt-1 flex w-full items-center border-t border-default px-1 pt-1 text-left font-semibold"
+        @click="hidden = []"
+      >
+        <span class="flex-1">TOTAL</span>
+        <span class="font-mono">{{ visible.length }}</span>
+      </button>
+    </div>
     <div
       ref="mapEl"
       class="w-full overflow-hidden rounded-lg border border-default shadow-sm"
@@ -90,6 +119,40 @@ const listOpen = ref(true);
 let allMembers: (Member & { lat: number; lng: number })[] = [];
 /** Members currently drawn — drives the "No members match" overlay (V22). */
 const visible = ref<(Member & { lat: number; lng: number })[]>([]);
+
+/* ---- SITES legend (dashboard parity) ---- */
+
+const LEGEND_GROUPS = [
+  { key: "is_new", label: "NEW", color: "#0ea5e9" },
+  { key: "is_problem", label: "PROBLEM", color: "#dc2626" },
+  { key: "is_online", label: "ONLINE", color: "#16a34a" },
+  { key: "is_offline", label: "OFFLINE", color: "#64748b" },
+] as const;
+type GroupKey = (typeof LEGEND_GROUPS)[number]["key"];
+const GROUP_COLOR = Object.fromEntries(LEGEND_GROUPS.map((g) => [g.key, g.color])) as Record<GroupKey, string>;
+
+/** One group per member, same precedence the dashboard uses: NEW wins over
+ *  PROBLEM, so a freshly joined node is not double-counted. */
+function groupOf(m: Member): GroupKey {
+  if (m.is_new) return "is_new";
+  if (m.is_problem) return "is_problem";
+  if (m.is_online) return "is_online";
+  return "is_offline";
+}
+
+/** Groups the user switched off. Empty = every pin drawn. */
+const hidden = ref<GroupKey[]>([]);
+const counts = computed(() => {
+  const c: Record<GroupKey, number> = { is_new: 0, is_problem: 0, is_online: 0, is_offline: 0 };
+  for (const m of visible.value) c[groupOf(m)]++;
+  return c;
+});
+function toggleGroup(key: GroupKey) {
+  hidden.value = hidden.value.includes(key)
+    ? hidden.value.filter((k) => k !== key)
+    : [...hidden.value, key];
+  renderMarkers();
+}
 
 /** V25: null/undefined coerce to "" — `String(null)` is "null", which would
  *  otherwise match the query "null" against every un-IP'd member. */
@@ -287,7 +350,9 @@ function renderMarkers() {
 
   const created: google.maps.Marker[] = [];
   for (const m of shown) {
-    const color = m.is_problem ? "#dc2626" : m.is_online ? "#16a34a" : "#64748b";
+    const key = groupOf(m);
+    if (hidden.value.includes(key)) continue;
+    const color = GROUP_COLOR[key];
     created.push(addMemberMarker({
       lat: m.lat, lng: m.lng, name: m.name, member_id: m.member_id, color,
     }));
