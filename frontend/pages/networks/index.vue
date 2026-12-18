@@ -243,6 +243,10 @@ async function remove(n: Network) {
       alert("The controller refused the delete. Nothing was removed.");
       return;
     }
+    if (body?.rule === "superuser_network_not_empty") {
+      alert("Remove all members before deleting this network.");
+      return;
+    }
     if (typeof body?.members === "number") {
       alert(`Remove all ${body.members} member(s) before deleting this network.`);
       return;

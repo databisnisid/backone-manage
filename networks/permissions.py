@@ -23,6 +23,7 @@ NO_ORGANIZATION = "no_organization"
 NO_FEATURES = "no_features"
 SUPERUSER_NO_ROUTE_WRITE = "superuser_no_route_write"
 SUPERUSER_NO_NETWORK_WRITE = "superuser_no_network_write"
+SUPERUSER_NETWORK_NOT_EMPTY = "superuser_network_not_empty"
 ROUTE_WITHOUT_GATEWAY = "route_without_gateway"
 
 
@@ -117,11 +118,18 @@ def can_edit_rules(user):
     return True, None
 
 def can_delete_network(user, obj=None):
-    """SPEC V116: the only network delete rule; the admin's `networks.delete_networks` + license, minus the operator (V107)."""
+    """SPEC V116: the only network delete rule; the admin's `networks.delete_networks` + license, minus the operator (V107).
+    V177: SPA-only carve-out - a superuser may delete a network with no members."""
     if _org_missing(user):
         return False, NO_ORGANIZATION
     if user.is_superuser:
-        return False, SUPERUSER_NO_NETWORK_WRITE
+        if obj is None:
+            return True, None
+        from members.models import Members
+
+        if Members.objects.filter(network=obj).exists():
+            return False, SUPERUSER_NETWORK_NOT_EMPTY
+        return True, None
     if not user.has_perm("networks.delete_networks"):
         return False, PERM_MISSING
     if not is_license_valid(user):

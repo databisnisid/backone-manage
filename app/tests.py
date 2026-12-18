@@ -712,18 +712,57 @@ class NetworkWritePermissionTests(TestCase):
     def _delete(self, network_id):
         return self.client.delete(reverse("app_network_detail", args=[network_id]))
 
-    def test_delete_superuser_and_permless_are_denied(self):
-        """V116: the delete rule mirrors every other network write."""
+    def test_delete_superuser_on_empty_network_succeeds(self):
+        """V177: superuser may delete an empty network from the SPA."""
         self.client.force_login(self.admin)
-        r = self._delete(self.net.network_id)
-        self.assertEqual(r.status_code, 403, r.content)
-        self.assertEqual(r.json()["rule"], "superuser_no_network_write")
+        with mock.patch(
+            "controllers.backend.Zerotier.delete_network_ex",
+            return_value=(200, None),
+        ):
+            r = self._delete(self.net.network_id)
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.json()["deleted"], self.net.network_id)
+        self.assertFalse(Networks.objects.filter(pk=self.net.pk).exists())
 
+    def test_delete_superuser_with_members_is_superuser_network_not_empty(self):
+        """V177: superuser still cannot delete a member-bearing network."""
+        Members.objects.bulk_create(
+            [Members(name="m1", member_id="m1", network=self.net)]
+        )
+        self.client.force_login(self.admin)
+        with mock.patch(
+            "controllers.backend.Zerotier.delete_network_ex"
+        ) as zt_delete:
+            r = self._delete(self.net.network_id)
+        self.assertEqual(r.status_code, 403, r.content)
+        self.assertEqual(r.json()["rule"], "superuser_network_not_empty")
+        self.assertFalse(zt_delete.called)
+        self.assertTrue(Networks.objects.filter(pk=self.net.pk).exists())
+
+    def test_delete_permless_reader_is_denied(self):
+        """V116: non-superusers still need networks.delete_networks."""
         self.client.force_login(self.reader)
         r = self._delete(self.net.network_id)
         self.assertEqual(r.status_code, 403)
         self.assertEqual(r.json()["rule"], "perm_missing")
         self.assertTrue(Networks.objects.filter(pk=self.net.pk).exists())
+
+    def test_admin_delete_unreachable_controller_keeps_row(self):
+        """V178: Wagtail path reads delete_network_ex status before dropping row."""
+        from django.core.exceptions import ValidationError
+
+        with mock.patch("networks.models.Zerotier") as zt:
+            zt.return_value.delete_network_ex.return_value = (None, None)
+            with self.assertRaises(ValidationError):
+                self.net.delete()
+        self.assertTrue(Networks.objects.filter(pk=self.net.pk).exists())
+
+    def test_admin_delete_controller_404_drops_row(self):
+        """V178: controller 404 means already gone; row delete proceeds."""
+        with mock.patch("networks.models.Zerotier") as zt:
+            zt.return_value.delete_network_ex.return_value = (404, None)
+            self.net.delete()
+        self.assertFalse(Networks.objects.filter(pk=self.net.pk).exists())
 
     def test_delete_foreign_network_is_404_before_the_gate(self):
         self.client.force_login(self.writer)

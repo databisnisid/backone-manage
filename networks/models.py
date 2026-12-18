@@ -118,8 +118,13 @@ class Networks(models.Model):
         # must read the status and refuse before touching the row), so it passes
         # `sync_controller=False`. The Wagtail admin keeps the default.
         if sync_controller:
+            # V178: read the controller's status before touching the row.
             zt = Zerotier(self.controller.uri, self.controller.token)
-            zt.delete_network(self.network_id)
+            status, _payload = zt.delete_network_ex(self.network_id)
+            if status is None:
+                raise ValidationError(_("ZeroTier: controller unreachable"))
+            if status >= 400 and status != 404:
+                raise ValidationError(_("ZeroTier: controller refused delete"))
 
         try:
             return super(Networks, self).delete(using=using, keep_parents=keep_parents)
