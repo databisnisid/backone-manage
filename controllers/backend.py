@@ -112,6 +112,10 @@ class Zerotier:
     def delete_member(self, network_id, member_id):
         return self.query('DELETE', self.uri + self._member_url(network_id, member_id))
 
+    def delete_member_ex(self, network_id, member_id):
+        """`delete_member()` plus the status: a 404 means already gone (V120)."""
+        return self.query_ex('DELETE', self.uri + self._member_url(network_id, member_id))
+
     def set_network(self, network_id, data={}):
         #uri_command = self.uri + '/controller/network/' + network_id + '/'
         uri_command = self.uri + '/controller/network/' + network_id

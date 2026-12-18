@@ -306,8 +306,10 @@ class Members(models.Model):
 
     def delete(self, using=None, keep_parents=False):
         zt = Zerotier(self.network.controller.uri, self.network.controller.token)
-        result = zt.delete_member(self.network.network_id, self.member_id)
-        if _zt_failed(result):
+        # V176: 404 means the controller already dropped it, which is the
+        # outcome we want. Body-less answers (V120) keep their status here.
+        status, _payload = zt.delete_member_ex(self.network.network_id, self.member_id)
+        if status is None or status >= 400 and status != 404:
             raise ValidationError(_("ZeroTier: unable to delete member on controller"))
         return super(Members, self).delete()
 

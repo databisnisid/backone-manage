@@ -1158,8 +1158,8 @@ class MemberWriteApiTests(TestCase):
         m = self._member()
         self.client.force_login(self.writer)
         with mock.patch(
-            "controllers.backend.Zerotier.delete_member",
-            return_value={"status": 0},
+            "controllers.backend.Zerotier.delete_member_ex",
+            return_value=(500, None),
         ):
             r = self.client.delete(reverse("app_member_detail", args=[m.member_id]))
         self.assertEqual(r.status_code, 409)
@@ -1172,6 +1172,30 @@ class MemberWriteApiTests(TestCase):
             )
         self.assertEqual(r.status_code, 200)
         self.assertFalse(Members.objects.filter(pk=m.pk).exists())
+
+    def test_delete_controller_404_is_success(self):
+        """V176: a member the controller no longer has is deletable."""
+        m = self._member()
+        self.client.force_login(self.writer)
+        with mock.patch(
+            "controllers.backend.Zerotier.delete_member_ex",
+            return_value=(404, None),
+        ):
+            r = self.client.delete(reverse("app_member_detail", args=[m.member_id]))
+        self.assertEqual(r.status_code, 200)
+        self.assertFalse(Members.objects.filter(pk=m.pk).exists())
+
+    def test_delete_controller_unreachable_keeps_row(self):
+        """V176: a dead controller is not a 404; the row survives."""
+        m = self._member()
+        self.client.force_login(self.writer)
+        with mock.patch(
+            "controllers.backend.Zerotier.delete_member_ex",
+            return_value=(None, None),
+        ):
+            r = self.client.delete(reverse("app_member_detail", args=[m.member_id]))
+        self.assertEqual(r.status_code, 409)
+        self.assertTrue(Members.objects.filter(pk=m.pk).exists())
 
     def test_picker_rejects_failure_dict(self):
         """V44: {'status': 0} must not become a member named 'status'."""
