@@ -35,6 +35,7 @@ urlpatterns = [
     path("monitor-history/", views.monitor_history, name="app_monitor_history"),
     path("webfilters/", views.webfilters_list, name="app_webfilters"),
     path("webfilters-org/", views.webfilters_org, name="app_webfilters_org"),
+    path("webfilters-org/<int:binding_id>/", views.webfilters_org_detail, name="app_webfilters_org_detail"),
     path("webfilters/<int:wf_id>/", views.webfilters_detail, name="app_webfilters_detail"),
     path("webfilters/<int:wf_id>/members/list/", views.webfilters_members_list, name="app_webfilters_members_list"),
     path("webfilters/<int:wf_id>/members/", views.webfilters_members_add, name="app_webfilters_members_add"),

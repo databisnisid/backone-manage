@@ -32,6 +32,39 @@
       </table>
     </div>
 
+    <div v-if="auth.isSuperuser" class="space-y-2">
+      <h3 class="text-base font-semibold">Organization / Network Bindings</h3>
+      <div class="overflow-hidden rounded-lg border border-default bg-(--ui-bg) shadow-sm">
+        <table class="w-full text-sm">
+          <thead>
+            <tr class="border-b border-default bg-(--ui-bg-elevated) text-left text-(--ui-text-dimmed)">
+              <th class="px-4 py-3 font-medium">Organization</th>
+              <th class="px-4 py-3 font-medium">Network</th>
+              <th class="px-4 py-3 font-medium">Filters</th>
+              <th class="px-4 py-3 font-medium">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr
+              v-for="b in bindings"
+              :key="b.id"
+              class="border-b border-default last:border-0 hover:bg-(--ui-bg-elevated)"
+            >
+              <td class="px-4 py-3 font-medium">{{ b.organization_name }}</td>
+              <td class="px-4 py-3">{{ b.network_name }}</td>
+              <td class="px-4 py-3">{{ b.webfilter_names.length ? b.webfilter_names.join(", ") : "-" }}</td>
+              <td class="px-4 py-3">
+                <UButton label="Unbind" variant="ghost" color="error" size="xs" @click="unbind(b)" />
+              </td>
+            </tr>
+            <tr v-if="!bindings.length" class="border-b border-default last:border-0">
+              <td colspan="4" class="px-4 py-3 text-(--ui-text-dimmed)">No bindings</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
     <UModal v-model:open="showModal" :title="editing ? 'Edit WebFilter' : 'Create WebFilter'">
       <template #body>
         <UForm :state="form" @submit="save">
@@ -57,15 +90,23 @@
 </template>
 
 <script setup lang="ts">
-import type { WebFilter } from "~/types/api";
+import type { WebFilter, WebFilterOrg } from "~/types/api";
+import { deleteWebfiltersOrg, fetchWebfiltersOrg } from "~/utils/api";
 
 const auth = useAuthStore();
 await requireAuth();
 const enabled = computed(() => !!auth.me?.features.webfilter);
 
 const webfilters = ref<WebFilter[]>([]);
+const bindings = ref<WebFilterOrg[]>([]);
 if (enabled.value) {
   webfilters.value = await fetchWebfilters();
+  if (auth.isSuperuser) bindings.value = await fetchWebfiltersOrg();
+}
+async function unbind(b: WebFilterOrg) {
+  if (!confirm(`Unbind ${b.organization_name} from network "${b.network_name}"?`)) return;
+  await deleteWebfiltersOrg(b.id);
+  bindings.value = bindings.value.filter((x) => x.id !== b.id);
 }
 
 const showModal = ref(false);

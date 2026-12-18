@@ -372,8 +372,11 @@ export function fetchWebfilters(): Promise<WebFilter[]> {
 export function fetchWebfiltersOrg(): Promise<WebFilterOrg[]> {
   return api<WebFilterOrg[]>("/api/app/webfilters-org/");
 }
-export function createWebfiltersOrg(data: { webfilter_id: number; network_id: string; organization_uuid?: string }): Promise<WebFilterOrg> {
+export function createWebfiltersOrg(data: { network_id: string }): Promise<WebFilterOrg> {
   return api<WebFilterOrg>("/api/app/webfilters-org/", { method: "POST", body: JSON.stringify(data) });
+}
+export function deleteWebfiltersOrg(id: number): Promise<{ ok: boolean }> {
+  return api<{ ok: boolean }>(`/api/app/webfilters-org/${id}/`, { method: "DELETE" });
 }
 export function fetchWebfilterDetail(id: number): Promise<WebFilter> {
   return api<WebFilter>(`/api/app/webfilters/${id}/`);

@@ -252,7 +252,12 @@ async function remove(n: Network) {
       return;
     }
     if (typeof body?.webfilters === "number") {
-      alert(`This network is bound to ${body.webfilters} web filter(s). Unbind it first.`);
+      const names = Array.isArray(body?.webfilter_names) && body.webfilter_names.length
+        ? ` (${body.webfilter_names.join(", ")})`
+        : "";
+      if (confirm(`This network is bound to ${body.webfilters} web filter(s)${names}.\n\nUnbind it in Web Filters?`)) {
+        await navigateTo("/settings/webfilters");
+      }
       return;
     }
     alert(apiErrorText(e));

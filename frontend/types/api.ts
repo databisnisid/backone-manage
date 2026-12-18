@@ -338,11 +338,11 @@ export interface WebFilter {
 
 export interface WebFilterOrg {
   id: number;
-  webfilter_id: number;
-  webfilter_name: string;
+  organization_id: number;
+  organization_name: string;
   network_id: string;
   network_name: string;
-  organization_uuid: string | null;
+  webfilter_names: string[];
 }
 
 export interface WebFilterMember {

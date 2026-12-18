@@ -801,7 +801,18 @@ def network_detail(request, network_id):
             return JsonResponse({"error": "network has members", "members": members}, status=400)
         filters = net.webfiltersorg_set.count()
         if filters:
-            return JsonResponse({"error": "network has web filters", "webfilters": filters}, status=400)
+            return JsonResponse(
+                {
+                    "error": "network has web filters",
+                    "webfilters": filters,
+                    "webfilter_names": list(
+                        WebFilters.objects.filter(network=net)
+                        .order_by("name")
+                        .values_list("name", flat=True)
+                    ),
+                },
+                status=400,
+            )
         status, _payload = _zerotier(net).delete_network_ex(net.network_id)
         if status is None:
             return _controller_unreachable()
@@ -1398,6 +1409,28 @@ def webfilters_org(request):
     if denied:
         return denied
     if request.method == "GET":
+        if request.user.is_superuser:
+            rows = WebFiltersOrg.objects.select_related(
+                "organization", "network"
+            ).order_by("organization__name", "id")
+            return JsonResponse(
+                [
+                    {
+                        "id": r.id,
+                        "organization_id": r.organization_id,
+                        "organization_name": r.organization.name,
+                        "network_id": r.network.network_id,
+                        "network_name": r.network.name,
+                        "webfilter_names": list(
+                            WebFilters.objects.filter(network=r.network)
+                            .order_by("name")
+                            .values_list("name", flat=True)
+                        ),
+                    }
+                    for r in rows
+                ],
+                safe=False,
+            )
         org = WebFiltersOrg.objects.filter(organization=request.user.organization).first()
         if not org:
             return JsonResponse({"error": "no mapping set"}, status=404)
@@ -1428,6 +1461,19 @@ def webfilters_org(request):
         }, status=201)
     return JsonResponse({"error": "method not allowed"}, status=405)
 
+@login_required
+@never_cache
+def webfilters_org_detail(request, binding_id):
+    """Superuser-only unbind of one org-to-network WebFiltersOrg mapping (V179)."""
+    if not request.user.is_superuser:
+        return JsonResponse({"error": "forbidden"}, status=403)
+    if request.method != "DELETE":
+        return JsonResponse({"error": "method not allowed"}, status=405)
+    binding = WebFiltersOrg.objects.filter(id=binding_id).first()
+    if not binding:
+        return JsonResponse({"error": "not found"}, status=404)
+    binding.delete()
+    return JsonResponse({"ok": True})
 
 @login_required
 @never_cache

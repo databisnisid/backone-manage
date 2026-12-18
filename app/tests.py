@@ -785,9 +785,11 @@ class NetworkWritePermissionTests(TestCase):
         self.assertTrue(Networks.objects.filter(pk=self.net.pk).exists())
 
     def test_delete_refused_while_a_webfilter_binds_the_network(self):
-        from webfilters.models import WebFiltersOrg
+        from webfilters.models import WebFilters, WebFiltersOrg
 
         WebFiltersOrg.objects.create(organization=self.org, network=self.net)
+        wf = WebFilters(name="BindFilter", network=self.net, organization=self.org)
+        wf.save()
         self.client.force_login(self.writer)
         with mock.patch(
             "controllers.backend.Zerotier.delete_network_ex"
@@ -795,8 +797,34 @@ class NetworkWritePermissionTests(TestCase):
             r = self._delete(self.net.network_id)
         self.assertEqual(r.status_code, 400, r.content)
         self.assertEqual(r.json()["webfilters"], 1)
+        self.assertEqual(r.json()["webfilter_names"], ["BindFilter"])
         self.assertFalse(zt_delete.called)
         self.assertTrue(Networks.objects.filter(pk=self.net.pk).exists())
+
+    def test_superuser_lists_and_unbinds_webfilters_org(self):
+        """V179: superuser sees every binding and can unbind it; others 403."""
+        from webfilters.models import WebFiltersOrg
+
+        binding = WebFiltersOrg.objects.create(organization=self.org, network=self.net)
+        self.client.force_login(self.admin)
+        r = self.client.get(reverse("app_webfilters_org"))
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(
+            [(b["organization_id"], b["network_id"]) for b in r.json()],
+            [(self.org.id, self.net.network_id)],
+        )
+        self.client.force_login(self.writer)
+        self.assertEqual(
+            self.client.delete(
+                reverse("app_webfilters_org_detail", args=[binding.id])
+            ).status_code,
+            403,
+        )
+        self.assertTrue(WebFiltersOrg.objects.filter(pk=binding.pk).exists())
+        self.client.force_login(self.admin)
+        r = self.client.delete(reverse("app_webfilters_org_detail", args=[binding.id]))
+        self.assertEqual(r.status_code, 200)
+        self.assertFalse(WebFiltersOrg.objects.filter(pk=binding.pk).exists())
 
     def test_delete_controller_refusal_keeps_the_row(self):
         """V116/V120: a controller that answered 500 refuses the delete."""
