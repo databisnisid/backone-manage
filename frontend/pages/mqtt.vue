@@ -39,7 +39,7 @@
                 v-for="r in rows"
                 :key="r.member_id"
                 class="cursor-pointer border-b border-default last:border-0 hover:bg-(--ui-bg-elevated)"
-                @click="navigateToMember(r.member_id)"
+                @click="navigateToMember(r.member_id, r.network_id)"
               >
                 <td class="px-4 py-3 font-medium">
                   <span v-if="r.name">{{ r.name }}</span>
@@ -177,7 +177,8 @@ import { fmtDateTime, fmtRelative } from "~/utils/format";
 // V73: relative labels must advance while the tab stays open.
 const now = useNow();
 
-function navigateToMember(id: string) {
-  navigateTo(`/members/${encodeURIComponent(id)}`);
+function navigateToMember(id: string, networkId?: string | null) {
+  const qs = networkId ? `?network_id=${encodeURIComponent(networkId)}` : "";
+  navigateTo(`/members/${encodeURIComponent(id)}${qs}`);
 }
 </script>

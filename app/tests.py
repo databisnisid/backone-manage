@@ -1266,6 +1266,24 @@ class MemberWriteApiTests(TestCase):
         m.refresh_from_db()
         self.assertEqual(m.name, "Renamed")
 
+    def test_patch_blank_ipaddress_clears_without_wrong_format(self):
+        """Blank IP from the edit form means no IP, not `[""]` (B28)."""
+        m = self._member()
+        self.client.force_login(self.writer)
+        with mock.patch("members.models.Zerotier") as zt_cls:
+            zt_cls.return_value.set_member.return_value = FAKE_MEMBER
+            zt_cls.return_value.get_member_peers.return_value = FAKE_PEERS
+            r = self.client.patch(
+                reverse("app_member_detail", args=[m.member_id]),
+                json.dumps({"ipaddress": ""}),
+                content_type="application/json",
+            )
+            payload = zt_cls.return_value.set_member.call_args.args[2]
+        self.assertEqual(r.status_code, 200)
+        self.assertNotIn("ipAssignments", payload)
+        m.refresh_from_db()
+        self.assertIsNone(m.ipaddress)
+
     def test_delete_controller_refusal_is_409_then_force_drops(self):
         """V42: force is only meaningful after the refusal, and logs it."""
         m = self._member()
@@ -1542,6 +1560,63 @@ class MemberWriteApiTests(TestCase):
         self.assertTrue(r.json()[0]["is_bridge"])
 
 
+    def test_duplicate_member_id_requires_network_id(self):
+        """SPEC V183: a shared member_id is ambiguous until network_id narrows it."""
+        second = Networks(
+            name="SecondNet",
+            controller=self.controller,
+            organization=self.org,
+            user=self.writer,
+            network_id="nwid_w2",
+        )
+        with mock.patch("networks.models.Zerotier") as zt_cls:
+            zt_cls.return_value.add_network.return_value = dict(
+                FAKE_NETWORK, nwid="nwid_w2"
+            )
+            zt_cls.return_value.get_network_info.return_value = FAKE_NETWORK
+            zt_cls.return_value.set_network.return_value = FAKE_NETWORK
+            second.save()
+        Networks.objects.filter(pk=second.pk).update(
+            ip_address_networks="10.0.1.0/24"
+        )
+        with mock.patch("members.models.Zerotier") as zt_cls:
+            zt_cls.return_value.set_member.return_value = FAKE_MEMBER
+            zt_cls.return_value.get_member_peers.return_value = FAKE_PEERS
+            first = Members(
+                name="Same A",
+                member_id="dup0000001",
+                network=self.net,
+                ipaddress="10.0.0.55",
+            )
+            first.save()
+            twin = Members(
+                name="Same B",
+                member_id="dup0000001",
+                network=second,
+                ipaddress="10.0.1.55",
+            )
+            twin.save()
+        self.client.force_login(self.writer)
+        r = self.client.get(reverse("app_member_detail", args=["dup0000001"]))
+        self.assertEqual(r.status_code, 409)
+        self.assertIn("network_id", r.json()["error"])
+        r = self.client.get(reverse("app_member_telemetry", args=["dup0000001"]))
+        self.assertEqual(r.status_code, 409)
+
+        r = self.client.get(
+            reverse("app_member_detail", args=["dup0000001"]),
+            {"network_id": "nwid_w2"},
+        )
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["name"], "Same B")
+        r = self.client.get(
+            reverse("app_member_telemetry", args=["dup0000001"]),
+            {"network_id": "nwid_w2"},
+        )
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["member"]["network"]["network_id"], "nwid_w2")
+
+
 class RemoteAccessTests(TestCase):
     """V58: SPA member list SSH/WEB parity with the admin button helper."""
 
@@ -1773,6 +1848,40 @@ class MqttListApiTests(TestCase):
 
     def _rows(self, user=None, **params):
         return self._body(user, **params)["rows"]
+
+    def test_row_carries_network_id_and_drops_it_when_ambiguous(self):
+        """SPEC V183: the MQTT row names its network, or null when shared."""
+        rows = self._rows()
+        row = next(r for r in rows if r["member_id"] == "node-a")
+        self.assertEqual(row["network_id"], "nwid_m")
+
+        with mock.patch("members.models.Zerotier") as zt_member:
+            zt_member.return_value.set_member.return_value = FAKE_MEMBER
+            zt_member.return_value.get_member_peers.return_value = FAKE_PEERS
+            other = Networks(
+                name="OtherTelemetryNet",
+                controller=self.controller,
+                organization=self.org,
+                user=self.user,
+                network_id="nwid_m2",
+            )
+            with mock.patch("networks.models.Zerotier") as zt_cls:
+                zt_cls.return_value.add_network.return_value = dict(
+                    FAKE_NETWORK, nwid="nwid_m2"
+                )
+                zt_cls.return_value.get_network_info.return_value = FAKE_NETWORK
+                zt_cls.return_value.set_network.return_value = FAKE_NETWORK
+                other.save()
+            twin = Members(
+                name="Node A twin",
+                member_id="node-a",
+                network=other,
+                ipaddress="10.0.0.6",
+            )
+            twin.save()
+        rows = self._rows()
+        row = next(r for r in rows if r["member_id"] == "node-a")
+        self.assertIsNone(row["network_id"])
 
     def test_requires_login(self):
         res = self.client.get(reverse("app_mqtt"))

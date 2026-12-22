@@ -44,7 +44,7 @@
                 v-for="m in members"
                 :key="m.id"
                 class="cursor-pointer border-b border-default last:border-0 hover:bg-(--ui-bg-elevated)"
-                @click="navigateToMember(m.member_id)"
+                @click="navigateToMember(m.member_id, m.network_id)"
               >
                 <td class="px-4 py-3 font-medium">{{ m.name }}</td>
                 <td class="px-4 py-3 font-mono text-xs text-(--ui-text-dimmed)">{{ m.member_id }}</td>
@@ -261,8 +261,9 @@ watch(search, () => {
 });
 
 if (auth.loggedIn) await load();
-function navigateToMember(id: string) {
-  navigateTo(`/members/${encodeURIComponent(id)}`);
+function navigateToMember(id: string, networkId?: string) {
+  const qs = networkId ? `?network_id=${encodeURIComponent(networkId)}` : "";
+  navigateTo(`/members/${encodeURIComponent(id)}${qs}`);
 }
 
 // Capability comes from the server (§C); the view re-checks, so this only
@@ -419,7 +420,9 @@ async function submit() {
     await createMember(body);
     modalOpen.value = false;
     // §V134: the detail page is the proof the row exists as written.
-    navigateTo(`/members/${encodeURIComponent(form.member_id)}`);
+    navigateTo(
+      `/members/${encodeURIComponent(form.member_id)}?network_id=${encodeURIComponent(form.network_id)}`,
+    );
   } catch (e) {
     error.value = ruleMessage(e);
   } finally {

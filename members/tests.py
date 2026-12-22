@@ -68,6 +68,75 @@ class MembersZeroTierSaveTests(TestCase):
         m = Members(member_id="nosuchmember")
         self.assertFalse(m.is_online())
 
+
+class MembersOnlineMapTests(TestCase):
+    """Batch online map answers exactly what per-member `is_online()` answers,
+    with one Redis MGET instead of one GET per member."""
+
+    def setUp(self):
+        self.user = User.objects.create_user(username="om-user", password="x")
+        self.org = Organizations(
+            name="omorg", uuid="12345678-1234-1234-1234-123456789012"
+        )
+        Organizations.objects.bulk_create([self.org])
+        self.controller = Controllers(
+            name="omctrl", uri="http://localhost:9999", token="omtoken"
+        )
+        Controllers.objects.bulk_create([self.controller])
+        self.network = Networks(
+            name="omnet",
+            network_id="net-om",
+            user=self.user,
+            organization=self.org,
+            controller=self.controller,
+        )
+        Networks.objects.bulk_create([self.network])
+
+    @mock.patch.object(members_models.r_peers, "mget")
+    def test_batch_matches_per_member_precedence(self, mget):
+        stored_peers = members_models.MemberPeers(
+            member_id="om-stored",
+            peers=str({"paths": [{"address": "10.0.0.2/9993"}]}),
+            network=self.network,
+        )
+        stored_peers.save_base(raw=False)
+        Members.objects.bulk_create(
+            [
+                Members(name="live", member_id="om-live", network=self.network),
+                Members(
+                    name="stored",
+                    member_id="om-stored",
+                    network=self.network,
+                    peers=stored_peers,
+                ),
+                Members(name="offline", member_id="om-off", network=self.network),
+            ]
+        )
+        live = Members.objects.get(member_id="om-live")
+        stored = Members.objects.get(member_id="om-stored")
+        offline = Members.objects.get(member_id="om-off")
+        prefix = members_models.settings.MQTT_REDIS_PREFIX
+        mget.return_value = [
+            b'{"peers": {"paths": [{"address": "10.0.0.1/9993"}]}}',
+            b'{"peers": {}}',
+            None,
+        ]
+        members = list(
+            Members.objects.select_related("peers").only(
+                "id", "member_id", "peers"
+            ).order_by("pk")
+        )
+        online = members_models.members_online_map(members)
+        self.assertEqual(
+            online,
+            {live.pk: True, stored.pk: True, offline.pk: False},
+        )
+        self.assertEqual(mget.call_count, 1)
+        self.assertEqual(
+            mget.call_args[0][0],
+            [f"{prefix}:om-live", f"{prefix}:om-stored", f"{prefix}:om-off"],
+        )
+
 class MembersPeerStatusTests(TestCase):
     """Member Status and BackOne Online must agree, and must never report
     OFFLINE just because Members.peers points at a stale/foreign row."""

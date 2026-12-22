@@ -584,6 +584,8 @@ export interface MqttList {
 
 export interface MqttTelemetryRow {
   member_id: string;
+  /** Disambiguates a member id shared across networks (V183); null when ambiguous. */
+  network_id: string | null;
   name: string | null;
   hostname: string | null;
   ipaddress: string | null;

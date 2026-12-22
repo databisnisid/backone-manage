@@ -589,8 +589,14 @@ export function fetchControllerMembers(networkId: string): Promise<ControllerMem
   );
 }
 
-export function fetchMemberDetail(memberId: string): Promise<MemberWritable> {
-  return api<MemberWritable>(`/api/app/members/${encodeURIComponent(memberId)}/`);
+function memberQuery(networkId?: string): string {
+  return networkId ? `?network_id=${encodeURIComponent(networkId)}` : "";
+}
+
+export function fetchMemberDetail(memberId: string, networkId?: string): Promise<MemberWritable> {
+  return api<MemberWritable>(
+    `/api/app/members/${encodeURIComponent(memberId)}/${memberQuery(networkId)}`,
+  );
 }
 
 export interface MemberCreateBody {
@@ -617,16 +623,25 @@ export function createMember(body: MemberCreateBody): Promise<MemberWritable> {
 export function updateMember(
   memberId: string,
   body: Partial<Omit<MemberCreateBody, "network_id" | "member_id">>,
+  networkId?: string,
 ): Promise<MemberWritable> {
-  return api<MemberWritable>(`/api/app/members/${encodeURIComponent(memberId)}/`, {
-    method: "PATCH",
-    body: JSON.stringify(body),
-  });
+  return api<MemberWritable>(
+    `/api/app/members/${encodeURIComponent(memberId)}/${memberQuery(networkId)}`,
+    { method: "PATCH", body: JSON.stringify(body) },
+  );
 }
 
-export function deleteMember(memberId: string, force = false): Promise<{ ok: boolean }> {
+export function deleteMember(
+  memberId: string,
+  force = false,
+  networkId?: string,
+): Promise<{ ok: boolean }> {
+  const params = new URLSearchParams();
+  if (force) params.set("force", "true");
+  if (networkId) params.set("network_id", networkId);
+  const qs = params.toString();
   return api<{ ok: boolean }>(
-    `/api/app/members/${encodeURIComponent(memberId)}/${force ? "?force=true" : ""}`,
+    `/api/app/members/${encodeURIComponent(memberId)}/${qs ? `?${qs}` : ""}`,
     { method: "DELETE" },
   );
 }

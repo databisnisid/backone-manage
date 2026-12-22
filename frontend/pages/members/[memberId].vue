@@ -463,20 +463,28 @@ const route = useRoute();
 const auth = useAuthStore();
 await requireAuth();
 
-const telemetryUrl = `/api/app/members/${encodeURIComponent(
-  route.params.memberId as string,
-)}/telemetry/`;
+const networkId = computed(() =>
+  String(route.query.network_id || data.value?.member.network?.network_id || ""),
+);
+const telemetryUrl = computed(() => {
+  const qs = route.query.network_id
+    ? `?network_id=${encodeURIComponent(String(route.query.network_id))}`
+    : "";
+  return `/api/app/members/${encodeURIComponent(
+    route.params.memberId as string,
+  )}/telemetry/${qs}`;
+});
 
 // V154: the detail page never pages. Its tick re-reads its own telemetry row,
 // which already carries `is_online`, `quantum`, the problem flag and both
 // remote URLs — so a member that is not on page 1 still flips its badge.
 usePolledResource(async () => {
-  data.value = await api<TelemetryResponse>(telemetryUrl);
+  data.value = await api<TelemetryResponse>(telemetryUrl.value);
 }, () => saving.value);
 
 if (auth.loggedIn) {
   try {
-    data.value = await api<TelemetryResponse>(telemetryUrl);
+    data.value = await api<TelemetryResponse>(telemetryUrl.value);
   } catch {
     data.value = null;
   }
@@ -540,7 +548,10 @@ async function openEdit() {
   geocodeHint.value = "";
   // The list/telemetry payload is informational; the edit form loads the row
   // itself so a stale page can never PATCH over a newer value (§C).
-  const row = await fetchMemberDetail(data.value.member.member_id);
+  const row = await fetchMemberDetail(
+    data.value.member.member_id,
+    networkId.value || undefined,
+  );
   form.name = row.name;
   form.member_code = row.member_code || "";
   form.description = row.description || "";
@@ -559,7 +570,11 @@ async function submit() {
   saving.value = true;
   error.value = "";
   try {
-    const row = await updateMember(data.value.member.member_id, { ...form });
+    const row = await updateMember(
+      data.value.member.member_id,
+      { ...form },
+      networkId.value || undefined,
+    );
     modalOpen.value = false;
     data.value.member.name = row.name;
     data.value.member.member_code = row.member_code;
@@ -583,11 +598,12 @@ async function submit() {
 async function remove() {
   if (!data.value) return;
   const id = data.value.member.member_id;
+  const netId = networkId.value || undefined;
   if (!confirm(`Delete member "${data.value.member.name}"? This removes it from the controller too.`)) {
     return;
   }
   try {
-    await deleteMember(id);
+    await deleteMember(id, false, netId);
   } catch (e) {
     if (ruleCode(e) === "controller_refused_delete") {
       // §V42: the controller no longer has this member, so the row can only be
@@ -596,7 +612,7 @@ async function remove() {
       if (!confirm(`${refusal}\n\nDrop the local row anyway (leaves the controller alone)?`)) {
         return;
       }
-      await deleteMember(id, true);
+      await deleteMember(id, true, netId);
     } else {
       alert(ruleMessage(e));
       return;

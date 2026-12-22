@@ -57,32 +57,75 @@ r_peers = redis.Redis(
 )
 
 
+def _decode_peers(msg):
+    """Decode one Redis peers blob; `{}` for empty or unreadable values."""
+    if not msg:
+        return {}
+    try:
+        msg_string = msg.decode()
+        msg_string = msg_string.replace("True", "true").replace(
+            "False", "false"
+        )
+        msg_json = json.loads(msg_string)
+    except (json.JSONDecodeError, UnicodeDecodeError) as e:
+        logger.error(f"Error: Unable to decode JSON. {e}")
+        return {}
+    try:
+        return msg_json["peers"]
+    except (KeyError, TypeError):
+        return {}
+
 def get_member_peers_from_redis(member_id: str = "") -> dict:
     result = {}
     if member_id:
         prefix = f"{settings.MQTT_REDIS_PREFIX}:{member_id}"
-
         try:
-            msg = r_peers.get(prefix)
-            if msg:
-                msg_string = msg.decode()
-                msg_string = msg_string.replace("True", "true").replace(
-                    "False", "false"
-                )
-
-                try:
-                    msg_json = json.loads(msg_string)
-                    try:
-                        result = msg_json["peers"]
-                    except KeyError:
-                        pass
-                except json.JSONDecodeError as e:
-                    logger.error(f"Error: Unable to decode JSON. {e}")
-
+            result = _decode_peers(r_peers.get(prefix))
         except (ConnectionError, TimeoutError):
             pass
-
     return result
+
+def get_members_peers_from_redis(member_ids) -> dict:
+    """Batch form of `get_member_peers_from_redis`: one MGET per chunk.
+
+    Same per-member answer (Redis db1, empty when absent or unreachable), but
+    a 2000-member dashboard pays two round trips instead of 2000.
+    """
+    ids = [str(member_id or "") for member_id in member_ids]
+    keys = [f"{settings.MQTT_REDIS_PREFIX}:{mid}" for mid in ids if mid]
+    values = {}
+    try:
+        for start in range(0, len(keys), 500):
+            chunk = keys[start : start + 500]
+            for key, msg in zip(chunk, r_peers.mget(chunk)):
+                values[key] = _decode_peers(msg)
+    except (ConnectionError, TimeoutError):
+        pass
+    return {
+        mid: values.get(f"{settings.MQTT_REDIS_PREFIX}:{mid}", {})
+        for mid in ids
+        if mid
+    }
+
+def members_online_map(members) -> dict:
+    """Bulk `Members.is_online()` for a list: `{member.pk: bool}`.
+
+    Same precedence as `_member_peers_dict` — Redis db1, then the stored
+    `MemberPeers` row — with one MGET and no per-row query when the caller
+    selected `peers`.
+    """
+    members = list(members)
+    redis_peers = get_members_peers_from_redis(m.member_id for m in members)
+    online = {}
+    for member in members:
+        peers = redis_peers.get(str(member.member_id or "")) or {}
+        if not peers and member.peers_id:
+            try:
+                peers = to_dictionary(member.peers.peers)
+            except (ValueError, SyntaxError):
+                peers = {}
+        online[member.pk] = bool(peers) if isinstance(peers, dict) else False
+    return online
 
 
 def _member_peers_dict(member_id: str, member_peers) -> dict:
@@ -329,9 +372,12 @@ class Members(models.Model):
             "noAutoAssignIps": self.is_no_auto_ip,
         }
 
-        # Assign IP Address
+        # Assign IP Address (blank means "no assignment", never [""])
         if self.ipaddress is not None:
             self.ipaddress = self.ipaddress.replace(" ", "")
+        if not self.ipaddress:
+            self.ipaddress = None
+        if self.ipaddress is not None:
             ip_address_lists = self.ipaddress.split(",")
             data["ipAssignments"] = ip_address_lists
 
@@ -407,9 +453,13 @@ class Members(models.Model):
                 )
 
         # CHECK: For multiple IP in self.ipaddress
-        # Check for list IP_address
+        # Check for list IP_address. A blank string is "no IP", not an empty
+        # list item: the SPA edit form sends "" when the field was empty.
         if self.ipaddress is not None:
             self.ipaddress = self.ipaddress.replace(" ", "")
+            if not self.ipaddress:
+                self.ipaddress = None
+        if self.ipaddress is not None:
             ip_address_lists = self.ipaddress.split(",")
 
             for ip_address_list in ip_address_lists:

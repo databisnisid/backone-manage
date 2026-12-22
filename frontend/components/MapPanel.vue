@@ -320,7 +320,7 @@ const clusterRenderer: Renderer = {
 
 /** Exact coords, no offset: the clusterer resolves overlaps. */
 function addMemberMarker(m: {
-  lat: number; lng: number; name: string; member_id: string; color: string; key: GroupKey;
+  lat: number; lng: number; name: string; member_id: string; network_id?: string | null; color: string; key: GroupKey;
 }): google.maps.Marker {
   const marker = new google.maps.Marker({
     position: { lat: m.lat, lng: m.lng },
@@ -330,7 +330,8 @@ function addMemberMarker(m: {
   markerGroup.set(marker, m.key);
   if (m.member_id) {
     marker.addListener("click", () => {
-      window.location.assign(`/members/${encodeURIComponent(m.member_id)}`);
+      const qs = m.network_id ? `?network_id=${encodeURIComponent(m.network_id)}` : "";
+      window.location.assign(`/members/${encodeURIComponent(m.member_id)}${qs}`);
     });
   }
   markers.push(marker);
@@ -378,7 +379,7 @@ function renderMarkers() {
     if (hidden.value.includes(key)) continue;
     const color = pinColor(m);
     created.push(addMemberMarker({
-      lat: m.lat, lng: m.lng, name: m.name, member_id: m.member_id, color, key,
+      lat: m.lat, lng: m.lng, name: m.name, member_id: m.member_id, network_id: m.network_id, color, key,
     }));
     if (m.is_new) {
       flyers.push(new google.maps.Circle({

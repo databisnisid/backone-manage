@@ -22,7 +22,7 @@ from django.db.models.deletion import ProtectedError, RestrictedError
 from config.utils import feature_enabled
 from django.utils.text import slugify
 
-from members.models import Members, MemberPeers
+from members.models import Members, MemberPeers, members_online_map
 from members.views import prepare_data, is_new
 from members.utils import quantum_status
 from members.permissions import member_write_denial
@@ -343,7 +343,27 @@ def members_map(request):
     nested problem scan behind the 44-queries-for-9-rows baseline."""
     if request.method != "GET":
         return JsonResponse({"error": "method not allowed"}, status=405)
-    members = list(_member_list_qs(request).order_by("name"))
+    # Only the columns this projection renders: the 1498-row tenant spent
+    # ~0.4 s shipping Members columns (tags, quotas, ...) no marker reads.
+    members = list(
+        _member_list_qs(request)
+        .only(
+            "id",
+            "member_id",
+            "name",
+            "ipaddress",
+            "location",
+            "created_at",
+            "online_at",
+            "configuration",
+            "organization",
+            "organization__features",
+            "network__network_id",
+            "peers",
+        )
+        .order_by("name")
+    )
+    online_by_pk = members_online_map(members)
     problems = {}
     for member_pk, problem_name in problem_qs(request).values_list(
         "member_id", "problem__name"
@@ -364,7 +384,7 @@ def members_map(request):
                 "ipaddress": member.ipaddress,
                 "lat": lat,
                 "lng": lng,
-                "is_online": 1 if member.is_online() else 0,
+                "is_online": 1 if online_by_pk.get(member.id) else 0,
                 "is_problem": 1 if is_nms and problems.get(member.id) else 0,
                 "is_new": 1 if is_new(member) else 0,
                 "quantum": quantum_status(member.configuration),
@@ -401,7 +421,9 @@ def _page_number(request):
 
 def _member_list_qs(request):
     """V149: the one filtered queryset rows and total both come from."""
-    qs = member_qs(request).select_related("network", "organization__features")
+    qs = member_qs(request).select_related(
+        "network", "organization__features", "peers"
+    )
     needle = (request.GET.get("q") or "").strip()
     if needle:
         qs = qs.filter(
@@ -423,12 +445,38 @@ def _member_geo(member):
     return lat, lng
 
 
+def _member_for_request(request, member_id):
+    """Resolve the member named by the URL, scoped to the caller (SPEC V183).
+
+    `member_id` is unique per network, not per tenant, so a bare duplicate id
+    must answer 409 instead of silently picking the wrong network's row; the
+    optional `?network_id=` disambiguates."""
+    qs = member_qs(request).filter(member_id=member_id)
+    network_id = (request.GET.get("network_id") or "").strip()
+    if network_id:
+        qs = qs.filter(network__network_id=network_id)
+    matches = list(qs[:2])
+    if not matches:
+        return None, JsonResponse({"error": "not found"}, status=404)
+    if len(matches) > 1:
+        return None, JsonResponse(
+            {
+                "error": {
+                    "network_id": [
+                        "required: member_id exists in multiple networks"
+                    ]
+                }
+            },
+            status=409,
+        )
+    return matches[0], None
+
 @login_required
 @never_cache
 def member_telemetry(request, member_id):
-    member = member_qs(request).filter(member_id=member_id).first()
-    if member is None:
-        return JsonResponse({"error": "not found"}, status=404)
+    member, error = _member_for_request(request, member_id)
+    if error:
+        return error
     problems = MemberProblems.unsolved.filter(member=member)
     network = member.network
     data = {
@@ -578,9 +626,13 @@ def networks(request):
 @login_required
 @never_cache
 def summary(request):
-    members = member_qs(request)
-    total = members.count()
-    online_count = sum(1 for m in members if m.is_online())
+    # Only the fields the online count needs: the rest of a Members row
+    # (configuration, tags, quotas) is dead weight for a dashboard tile.
+    members = list(
+        member_qs(request).select_related("peers").only("id", "member_id", "peers")
+    )
+    total = len(members)
+    online_count = sum(1 for v in members_online_map(members).values() if v)
     data = {
         "members": total,
         "online": online_count,
@@ -3107,9 +3159,9 @@ def _member_create(request):
 def member_detail(request, member_id):
     # Scope first, then permission: a foreign member must be indistinguishable
     # from a missing one (SPEC V3), so a 404 wins over a 403 here.
-    member = member_qs(request).filter(member_id=member_id).first()
-    if member is None:
-        return JsonResponse({"error": "not found"}, status=404)
+    member, error = _member_for_request(request, member_id)
+    if error:
+        return error
 
     if request.method == "GET":
         return JsonResponse(_member_payload(member))
@@ -3242,10 +3294,16 @@ def mqtt_list(request):
     page, page_size = _page_number(request), _page_size(request)
 
     names = {}
-    for member_id, name in member_qs(request).order_by("id").values_list(
-        "member_id", "name"
-    ):
+    network_ids = {}
+    ambiguous = set()
+    for member_id, name, network_id in member_qs(request).order_by(
+        "id"
+    ).values_list("member_id", "name", "network__network_id"):
         names.setdefault(member_id, name)
+        if member_id in network_ids and network_ids[member_id] != network_id:
+            ambiguous.add(member_id)
+        else:
+            network_ids[member_id] = network_id
 
     qs = Mqtt.objects.filter(member_id__in=names.keys())
     # V174: absent, empty and whitespace-only all read as "no filter".
@@ -3272,6 +3330,11 @@ def mqtt_list(request):
         {
             "member_id": m.member_id,
             "name": names.get(m.member_id),
+            # V183: the row's own network when unambiguous, so a click lands
+            # on the right row even when the id exists on several networks.
+            "network_id": (
+                None if m.member_id in ambiguous else network_ids.get(m.member_id)
+            ),
             "hostname": m.hostname,
             "ipaddress": m.ipaddress,
             "release_version": m.release_version,
