@@ -90,6 +90,11 @@ class Networks(models.Model):
         blank=True,
         help_text=_("Comma separated, max 4, IPv4 or IPv6"),
     )
+    is_public = models.BooleanField(
+        _("Public network"),
+        default=False,
+        help_text=_("Anyone holding the network ID can join"),
+    )
 
     """
     This auto assign is can be done later.
@@ -178,7 +183,9 @@ class Networks(models.Model):
                     self.name = result["name"]
 
             result["name"] = self.name
-            data = {"name": self.name}
+            # V180: the column is the only source; the POST carries it on every
+            # write so create, edit and the rules post_save re-entry agree.
+            data = {"name": self.name, "private": not self.is_public}
 
             # Working on IP Network array
             if self.ip_address_networks is not None:

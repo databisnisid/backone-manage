@@ -202,6 +202,8 @@ export interface Network {
   ip_allocation: string;
   member_count: number;
   route_count: number;
+  /** V180: stored column, never a controller probe. */
+  is_public: boolean;
 }
 
 export interface Summary {
@@ -238,6 +240,7 @@ export interface NetworkDetail {
   ip_allocation: string;
   dns_domain: string;
   dns_servers: string;
+  is_public: boolean;
   member_count: number;
   controller_name: string | null;
 }

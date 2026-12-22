@@ -153,6 +153,12 @@ def zt_import_networks(controller):
             net_info = zt.get_network_info(network)
             print(net_info)
 
+            # V181: seed access control from controller truth before any save.
+            # `save()` re-sends `private`, so a stale column closes the network.
+            is_public = not net_info.get("private", True)
+            is_public_changed = net.is_public != is_public
+            net.is_public = is_public
+
             if "routes" in net_info:
                 routes = net_info["routes"]
                 route_indexes = []
@@ -184,6 +190,10 @@ def zt_import_networks(controller):
                 except ObjectDoesNotExist:
                     net.user = get_user()
 
+                net.save()
+            elif is_public_changed:
+                # V181: an existing row drifted from the controller; persist the
+                # corrected value (and with it a correct `private` POST).
                 net.save()
 
             # Import members

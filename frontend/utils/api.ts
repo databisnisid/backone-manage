@@ -328,7 +328,7 @@ export function validateNetworkRules(
   });
 }
 
-export function createNetwork(data: { name: string; description?: string; ip_allocation?: string }): Promise<NetworkDetail> {
+export function createNetwork(data: { name: string; description?: string; ip_allocation?: string; is_public?: boolean }): Promise<NetworkDetail> {
   return api<NetworkDetail>("/api/app/networks/create/", {
     method: "POST",
     body: JSON.stringify(data),

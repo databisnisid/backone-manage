@@ -323,6 +323,52 @@ class AppApiMultiTenancyTests(TestCase):
         self.assertEqual(r.json()["dns_domain"], "corp.example.com")
         self.assertEqual(r.json()["dns_servers"], "1.1.1.1, 8.8.8.8")
 
+    def test_is_public_round_trip_write_once(self):
+        """V180: stored column in list/detail/create; PUT ignores the key."""
+        Features.objects.filter(pk=self.features.pk).update(number_of_network=10)
+        net = self.make_net("G", self.org_a, self.u_a, 1)
+        Organizations.objects.filter(pk=self.org_a.pk).update(
+            controller=self.controller
+        )
+        Controllers.objects.filter(pk=self.controller.pk).update(
+            configuration='{"address": "%s"}' % net.network_id[:10]
+        )
+        self.client.force_login(self.u_a)
+
+        with mock.patch("networks.models.Zerotier") as zt_cls:
+            zt_cls.return_value.list_networks.return_value = []
+            zt_cls.return_value.add_network.return_value = dict(
+                FAKE_NETWORK, nwid=net.network_id
+            )
+            zt_cls.return_value.get_network_info.return_value = FAKE_NETWORK
+            zt_cls.return_value.set_network.return_value = FAKE_NETWORK
+            # PUT drops the key: a private row stays private.
+            r = self._put_net(net, {"name": "G", "is_public": True})
+            self.assertEqual(r.status_code, 200, r.content)
+            net.refresh_from_db()
+            self.assertIs(net.is_public, False)
+
+            # POST create: no network_id yet, so save() calls add_network.
+            zt_cls.return_value.add_network.return_value = dict(
+                FAKE_NETWORK, nwid="nwid_pub"
+            )
+            r = self.client.post(
+                reverse("app_network_create"),
+                data=json.dumps({"name": "PubNet", "is_public": True}),
+                content_type="application/json",
+            )
+            self.assertEqual(r.status_code, 201, r.content)
+            self.assertIs(r.json()["is_public"], True)
+            created = Networks.objects.get(name="PubNet")
+            self.assertIs(created.is_public, True)
+            self.assertIs(zt_cls.return_value.set_network.call_args.args[1]["private"], False)
+
+        rows = {row["name"]: row for row in self.client.get(reverse("app_networks")).json()}
+        self.assertIs(rows["PubNet"]["is_public"], True)
+        self.assertIs(rows["G"]["is_public"], False)
+        detail = self.client.get(reverse("app_network_detail", args=[created.network_id])).json()
+        self.assertIs(detail["is_public"], True)
+
     def test_dns_validation_error_keeps_the_controller_config(self):
         """V93 through the SPA API: a bad resolver is a 400 and no set_network."""
         net = self.make_net("F", self.org_a, self.u_a, 1)

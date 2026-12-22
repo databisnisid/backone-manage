@@ -31,6 +31,7 @@
               <tr class="border-b border-default bg-(--ui-bg-elevated) text-left text-(--ui-text-dimmed)">
                 <th class="px-4 py-3 font-medium">Name</th>
                 <th class="px-4 py-3 font-medium">CIDR</th>
+                <th class="px-4 py-3 font-medium">Access</th>
                 <th v-if="auth.isSuperuser" class="px-4 py-3 font-medium">Controller</th>
                 <th class="px-4 py-3 font-medium">Members</th>
                 <th class="px-4 py-3 font-medium">Routes</th>
@@ -45,6 +46,11 @@
               >
                 <td class="px-4 py-3 font-medium">{{ n.name }}</td>
                 <td class="px-4 py-3 font-mono text-xs text-(--ui-text-dimmed)">{{ n.ip_allocation || "—" }}</td>
+                <td class="px-4 py-3">
+                  <UBadge :color="n.is_public ? 'warning' : 'neutral'" variant="subtle" size="sm">
+                    {{ n.is_public ? "Public" : "Private" }}
+                  </UBadge>
+                </td>
                 <td
                   v-if="auth.isSuperuser"
                   class="px-4 py-3 text-(--ui-text-dimmed)"
@@ -116,6 +122,9 @@
             <UFormField label="IP Allocation (CIDR)" name="ip_allocation">
               <UInput v-model="form.ip_allocation" placeholder="e.g. 10.0.0.0/24" :disabled="!!editing" />
             </UFormField>
+            <UFormField label="Access" name="is_public" help="Anyone holding the network ID can join. Fixed after creation.">
+              <UCheckbox v-model="form.is_public" label="Public network" :disabled="!!editing" />
+            </UFormField>
             <template v-if="editing">
               <UFormField label="DNS Domain" name="dns_domain">
                 <UInput v-model="form.dns_domain" placeholder="e.g. corp.example.com" maxlength="127" />
@@ -177,13 +186,14 @@ const modalOpen = ref(false);
 const editing = ref<NetworkDetail | null>(null);
 const saving = ref(false);
 const formError = ref("");
-const form = reactive({ name: "", description: "", ip_allocation: "", dns_domain: "", dns_servers: "" });
+const form = reactive({ name: "", description: "", ip_allocation: "", is_public: false, dns_domain: "", dns_servers: "" });
 
 function openCreate() {
   editing.value = null;
   form.name = "";
   form.description = "";
   form.ip_allocation = "";
+  form.is_public = false;
   form.dns_domain = "";
   form.dns_servers = "";
   formError.value = "";
@@ -196,11 +206,13 @@ async function openEdit(n: Network) {
   form.description = n.description || "";
   form.ip_allocation = n.ip_allocation || "";
   modalOpen.value = true;
+  form.is_public = false;
   form.dns_domain = "";
   form.dns_servers = "";
   formError.value = "";
   const detail = await fetchNetworkDetail(n.network_id);
   editing.value = detail;
+  form.is_public = detail.is_public;
   form.dns_domain = detail.dns_domain || "";
   form.dns_servers = detail.dns_servers || "";
 }
@@ -217,10 +229,13 @@ async function submit() {
         dns_servers: form.dns_servers,
       });
     } else {
+      // V182: explicit keys only; `is_public` is write-once, so the update
+      // branch above never names it.
       await createNetwork({
         name: form.name,
         description: form.description,
         ip_allocation: form.ip_allocation,
+        is_public: form.is_public,
       });
     }
     modalOpen.value = false;

@@ -567,6 +567,7 @@ def networks(request):
             "ip_allocation": net.ip_allocation(),
             "member_count": Members.objects.filter(network=net).count(),
             "route_count": NetworkRoutes.objects.filter(network=net).count(),
+            "is_public": net.is_public,
         }
         if is_super:
             row["controller"] = net.controller.name
@@ -834,6 +835,7 @@ def network_detail(request, network_id):
         "ip_allocation": net.ip_address_networks or "",
         "dns_domain": net.dns_domain or "",
         "dns_servers": net.dns_servers or "",
+        "is_public": net.is_public,
         "member_count": Members.objects.filter(network=net).count(),
         "controller_name": net.controller.name if net.controller else None,
     })
@@ -872,7 +874,12 @@ def network_create(request):
                 status=400,
             )
 
-    net = Networks(name=name, description=description, ip_address_networks=ip_allocation or None)
+    net = Networks(
+        name=name,
+        description=description,
+        ip_address_networks=ip_allocation or None,
+        is_public=bool(body.get("is_public")),
+    )
     try:
         net.save()
     except Exception as e:
@@ -883,6 +890,7 @@ def network_create(request):
         "name": net.name,
         "description": net.description,
         "ip_allocation": net.ip_address_networks or "",
+        "is_public": net.is_public,
     }, status=201)
 
 

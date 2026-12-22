@@ -289,3 +289,79 @@ class NetworksEditFormTests(TestCase):
 
     def test_create_form_keeps_ip_networks(self):
         self.assertIn("ip_address_networks", self.form_fields())
+
+class NetworksPublicTests(TestCase):
+    """V180/V181: access control is a stored column seeded from the controller."""
+
+    @classmethod
+    def setUpTestData(cls):
+        features = Features.objects.create(name="Default", number_of_member=100)
+        with mock.patch.object(Controllers, "save", autospec=True):
+            org = Organizations(name="Org", features=features)
+            org.save()
+        with mock.patch(
+            "controllers.backend.Zerotier.status", return_value={"address": "a"}
+        ):
+            cls.controller = Controllers(name="ctl", uri="http://c:9993", token="t")
+            cls.controller.save()
+        org.controller = cls.controller
+        org.save()
+        cls.org = org
+        cls.user = get_user_model().objects.create_user(
+            username="owner", email="o@t.co", password="x", organization=org
+        )
+
+    def make_net(self, is_public=None, info=None, net=None):
+        info = dict(FAKE_NETWORK, **(info or {}))
+        with mock.patch("networks.models.Zerotier") as zt_cls:
+            zt = zt_cls.return_value
+            zt.list_networks.return_value = ["nwid_1"]
+            zt.get_network_info.return_value = info
+            zt.set_network.return_value = info
+            if net is None:
+                kwargs = {} if is_public is None else {"is_public": is_public}
+                net = Networks(
+                    name="net",
+                    controller=self.controller,
+                    organization=self.org,
+                    user=self.user,
+                    network_id="nwid_1",
+                    **kwargs,
+                )
+            net.save()
+            return net, zt.set_network.call_args
+
+    def test_public_row_pushes_private_false(self):
+        _, call = self.make_net(is_public=True)
+        self.assertIs(call.args[1]["private"], False)
+
+    def test_default_row_pushes_private_true(self):
+        _, call = self.make_net()
+        self.assertIs(call.args[1]["private"], True)
+
+    def import_networks(self, info):
+        # `Networks.save()` builds its own client from `networks.models`, so
+        # both module names must resolve to the same fake.
+        with mock.patch("networks.models.Zerotier") as zt_cls, mock.patch(
+            "controllers.workers.Zerotier", zt_cls
+        ):
+            zt = zt_cls.return_value
+            zt.list_networks.return_value = ["nwid_1"]
+            zt.get_network_info.return_value = info
+            zt.set_network.return_value = info
+            zt.list_members.return_value = []
+            from controllers.workers import zt_import_networks
+
+            with mock.patch("controllers.workers.get_user", return_value=self.user):
+                zt_import_networks(self.controller)
+            return Networks.objects.get(network_id="nwid_1"), zt.set_network.call_args
+
+    def test_import_seeds_public_from_controller(self):
+        net, call = self.import_networks(dict(FAKE_NETWORK, routes=[], private=False))
+        self.assertIs(net.is_public, True)
+        self.assertIs(call.args[1]["private"], False)
+
+    def test_import_keeps_private_when_controller_omits_key(self):
+        net, call = self.import_networks(dict(FAKE_NETWORK, routes=[]))
+        self.assertIs(net.is_public, False)
+        self.assertIs(call.args[1]["private"], True)
