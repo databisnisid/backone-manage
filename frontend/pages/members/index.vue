@@ -213,16 +213,24 @@
 <script setup lang="ts">
 import type { Member, MemberList, Network, ControllerMemberOption } from "~/types/api";
 import { ruleMessage } from "~/utils/errors";
+import {
+  NETWORK_FILTER_ALL,
+  readNetworkFilter,
+  resolveNetworkFilter,
+  writeNetworkFilter,
+} from "~/utils/memberFilter";
+import { baseKey, useBackendStore } from "~/stores/backend";
 import type { MemberCreateBody } from "~/utils/api";
 
 const PAGE_SIZE = 50;
 const members = ref<Member[]>([]);
 const search = ref("");
 const networks = ref<Network[]>([]);
-// V185: server-side network filter, combines with search.
-const networkFilter = ref("all");
+const filterBase = baseKey(useBackendStore().apiBase);
+// V185/V186: server-side network filter, persisted per backend origin.
+const networkFilter = ref(NETWORK_FILTER_ALL);
 const networkFilterItems = computed(() => [
-  { label: "All networks", value: "all" },
+  { label: "All networks", value: NETWORK_FILTER_ALL },
   ...networks.value.map((n) => ({ label: n.name, value: n.network_id })),
 ]);
 const page = ref(1);
@@ -233,6 +241,14 @@ const pageCount = computed(() => Math.max(1, Math.ceil(total.value / pageSize.va
 const auth = useAuthStore();
 await requireAuth();
 
+/** V186: drop the saved id unless the loaded org-visible list still has it. */
+function restoreNetworkFilter() {
+  const saved = readNetworkFilter(filterBase);
+  const resolved = resolveNetworkFilter(saved, networks.value.map((n) => n.network_id));
+  if (resolved !== saved) writeNetworkFilter(filterBase, NETWORK_FILTER_ALL);
+  networkFilter.value = resolved;
+}
+
 /** V147/V149: paging and search both run server-side, so a row on page 40 is
  *  found by typing its name and the search never re-filters what page 1 held. */
 function listQuery(): string {
@@ -242,7 +258,7 @@ function listQuery(): string {
   });
   const q = search.value.trim();
   if (q) params.set("q", q);
-  if (networkFilter.value !== "all") params.set("network_id", networkFilter.value);
+  if (networkFilter.value !== NETWORK_FILTER_ALL) params.set("network_id", networkFilter.value);
   return params.toString();
 }
 
@@ -275,16 +291,23 @@ watch(search, () => {
     void load();
   }, 250);
 });
-watch(networkFilter, () => {
+watch(networkFilter, (value) => {
+  writeNetworkFilter(filterBase, value);
   page.value = 1;
   void load();
 });
 
 async function loadNetworks() {
   networks.value = await api<Network[]>("/api/app/networks/");
+  restoreNetworkFilter();
 }
 
-if (auth.loggedIn) await Promise.all([load(), loadNetworks()]);
+if (auth.loggedIn) {
+  // V186: restore before the first paged request, so only one filtered
+  // request fires and the unfiltered page never flashes.
+  await loadNetworks();
+  await load();
+}
 function navigateToMember(id: string, networkId?: string) {
   const qs = networkId ? `?network_id=${encodeURIComponent(networkId)}` : "";
   navigateTo(`/members/${encodeURIComponent(id)}${qs}`);
@@ -390,7 +413,10 @@ async function openAdopt() {
   geocodeHint.value = "";
   options.value = [];
   modalOpen.value = true;
-  if (!networks.value.length) await loadNetworks();
+  if (!networks.value.length) {
+    networks.value = await api<Network[]>("/api/app/networks/");
+    restoreNetworkFilter();
+  }
   if (!form.network_id && networks.value.length) {
     form.network_id = networks.value[0].network_id;
   }
