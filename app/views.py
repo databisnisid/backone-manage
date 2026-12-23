@@ -1434,7 +1434,22 @@ def monitor_history(request):
         return JsonResponse({"error": "method not allowed"}, status=405)
     problems = (
         MemberProblems.solved.filter(member__in=member_qs(request))
+        # V79: `Members.configuration`/`description` are longtext (peers JSON);
+        # fetching them for 500 rows took 44 s -> gunicorn 30 s worker timeout.
         .select_related("member", "member__network", "problem")
+        .only(
+            "id",
+            "member_id",
+            "problem_id",
+            "start_at",
+            "end_at",
+            "duration",
+            "member__member_id",
+            "member__name",
+            "member__network_id",
+            "member__network__name",
+            "problem__name",
+        )
         .order_by("-end_at")[: settings.MONITOR_HISTORY_LIMIT]
     )
     return JsonResponse([_monitor_history_row(p) for p in problems], safe=False)

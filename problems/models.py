@@ -46,6 +46,11 @@ class MemberProblems(ClusterableModel):
         db_table = "member_problem"
         verbose_name = _("Member Problem")
         verbose_name_plural = _("Member Problems")
+        indexes = [
+            # Monitor History: solved rows newest `end_at` first. Without this
+            # the plan filesorts every solved row (674k on prod) before LIMIT 500.
+            models.Index(fields=["is_done", "end_at"], name="member_problem_done_end_idx"),
+        ]
 
     def __str__(self):
         return "{}".format(self.member)
