@@ -159,11 +159,13 @@
             </UFormField>
             <UFormField label="Controller member" name="member_id" required>
               <div class="flex items-center gap-2">
-                <USelect
+                <USelectMenu
                   v-model="form.member_id"
                   :items="memberItems"
+                  value-key="value"
+                  :filter-fields="['label']"
                   :loading="loadingOptions"
-                  placeholder="Select a member that joined this network…"
+                  placeholder="Search member id or IP…"
                   class="min-w-0 flex-1"
                 />
                 <UTooltip text="Reload controller member list">
