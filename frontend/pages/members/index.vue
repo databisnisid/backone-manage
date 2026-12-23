@@ -18,12 +18,20 @@
 
     <template #body>
       <div class="space-y-4 p-4">
-        <UInput
-          v-model="search"
-          icon="i-lucide-search"
-          placeholder="Search by name, member ID, or IP…"
-          class="max-w-sm"
-        />
+        <div class="flex flex-wrap items-center gap-2">
+          <UInput
+            v-model="search"
+            icon="i-lucide-search"
+            placeholder="Search by name, member ID, or IP…"
+            class="max-w-sm"
+          />
+          <USelect
+            v-model="networkFilter"
+            :items="networkFilterItems"
+            aria-label="Filter by network"
+            class="w-56"
+          />
+        </div>
         <p class="text-xs text-(--ui-text-dimmed)">
           Showing {{ members.length }} of {{ total }} members
         </p>
@@ -210,6 +218,13 @@ import type { MemberCreateBody } from "~/utils/api";
 const PAGE_SIZE = 50;
 const members = ref<Member[]>([]);
 const search = ref("");
+const networks = ref<Network[]>([]);
+// V185: server-side network filter, combines with search.
+const networkFilter = ref("all");
+const networkFilterItems = computed(() => [
+  { label: "All networks", value: "all" },
+  ...networks.value.map((n) => ({ label: n.name, value: n.network_id })),
+]);
 const page = ref(1);
 const total = ref(0);
 const pageSize = ref(PAGE_SIZE);
@@ -227,6 +242,7 @@ function listQuery(): string {
   });
   const q = search.value.trim();
   if (q) params.set("q", q);
+  if (networkFilter.value !== "all") params.set("network_id", networkFilter.value);
   return params.toString();
 }
 
@@ -259,8 +275,16 @@ watch(search, () => {
     void load();
   }, 250);
 });
+watch(networkFilter, () => {
+  page.value = 1;
+  void load();
+});
 
-if (auth.loggedIn) await load();
+async function loadNetworks() {
+  networks.value = await api<Network[]>("/api/app/networks/");
+}
+
+if (auth.loggedIn) await Promise.all([load(), loadNetworks()]);
 function navigateToMember(id: string, networkId?: string) {
   const qs = networkId ? `?network_id=${encodeURIComponent(networkId)}` : "";
   navigateTo(`/members/${encodeURIComponent(id)}${qs}`);
@@ -297,7 +321,6 @@ const form = reactive({
   is_authorized: true,
   is_bridge: false,
 });
-const networks = ref<Network[]>([]);
 const options = ref<ControllerMemberOption[]>([]);
 
 const networkItems = computed(() =>
@@ -367,9 +390,7 @@ async function openAdopt() {
   geocodeHint.value = "";
   options.value = [];
   modalOpen.value = true;
-  if (!networks.value.length) {
-    networks.value = await api<Network[]>("/api/app/networks/");
-  }
+  if (!networks.value.length) await loadNetworks();
   if (!form.network_id && networks.value.length) {
     form.network_id = networks.value[0].network_id;
   }

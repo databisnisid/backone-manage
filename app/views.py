@@ -424,6 +424,10 @@ def _member_list_qs(request):
     qs = member_qs(request).select_related(
         "network", "organization__features", "peers"
     )
+    # V185: one org-scoped network, applied before count() and the slice.
+    network_id = (request.GET.get("network_id") or "").strip()
+    if network_id:
+        qs = qs.filter(network__network_id=network_id)
     needle = (request.GET.get("q") or "").strip()
     if needle:
         qs = qs.filter(

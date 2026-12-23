@@ -3392,6 +3392,71 @@ class MemberListPagingTests(TestCase):
         self.client.force_login(self.user)
         return self.client.get(reverse("app_members"), params)
 
+    def _make_net(self, name, nwid, org):
+        with mock.patch.object(Controllers, "save", autospec=True), mock.patch(
+            "networks.models.Zerotier"
+        ) as zt_cls:
+            zt_cls.return_value.list_networks.return_value = []
+            zt_cls.return_value.add_network.return_value = dict(
+                FAKE_NETWORK, nwid=nwid
+            )
+            zt_cls.return_value.get_network_info.return_value = FAKE_NETWORK
+            zt_cls.return_value.set_network.return_value = FAKE_NETWORK
+            net = Networks(
+                name=name,
+                controller=self.controller,
+                organization=org,
+                user=self.user,
+                network_id=nwid,
+            )
+            net.save()
+        return net
+
+    def test_network_filter_narrows_total_and_rows(self):
+        """V185: filter applied before count() and the slice."""
+        other = self._make_net("Other Net", "nwid_other", self.org)
+        Members.objects.bulk_create(
+            [
+                Members(
+                    name=f"Other {i}",
+                    member_id=f"onode{i}",
+                    network=other,
+                    ipaddress=f"10.2.0.{i}",
+                )
+                for i in range(3)
+            ]
+        )
+        Members.objects.filter(network=other).update(organization=self.org)
+        body = self._rows(network_id="nwid_other").json()
+        self.assertEqual(body["total"], 3)
+        self.assertEqual(len(body["rows"]), 3)
+        self.assertEqual({r["network_id"] for r in body["rows"]}, {"nwid_other"})
+        self.assertEqual(self._rows().json()["total"], 123)
+
+    def test_network_filter_combines_with_search(self):
+        other = self._make_net("Other Net", "nwid_other", self.org)
+        Members.objects.bulk_create(
+            [Members(name="Target Node", member_id="tnode0001", network=other)]
+        )
+        Members.objects.filter(network=other).update(organization=self.org)
+        self.assertEqual(self._rows(network_id="nwid_other", q="Target").json()["total"], 1)
+        self.assertEqual(self._rows(network_id="nwid_paged", q="Target").json()["total"], 0)
+
+    def test_network_filter_unknown_or_foreign_network_is_empty(self):
+        foreign_org = Organizations(name="Other Org", features=self.features)
+        foreign_org.save()
+        foreign_net = self._make_net("Foreign Net", "nwid_foreign", foreign_org)
+        Members.objects.bulk_create(
+            [Members(name="Foreign Node", member_id="fnode00001", network=foreign_net)]
+        )
+        Members.objects.filter(network=foreign_net).update(organization=foreign_org)
+        for nwid in ("nwid_foreign", "does-not-exist"):
+            res = self._rows(network_id=nwid)
+            self.assertEqual(res.status_code, 200)
+            body = res.json()
+            self.assertEqual(body["rows"], [])
+            self.assertEqual(body["total"], 0)
+
     def test_first_page_is_fifty_and_totals_all(self):
         body = self._rows().json()
         self.assertEqual(body["total"], 120)
